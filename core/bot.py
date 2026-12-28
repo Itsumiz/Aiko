@@ -51,6 +51,21 @@ class Aiko(bridge.Bot):
     def latency_ms(self) -> str:
         return f"{round(self.latency * 1000)}ms" if math.isfinite(self.latency) else "—"
 
+    def add_application_command(self, command: discord.ApplicationCommand) -> None:
+        # Discord requires user-installable commands to be global (no guild_ids).
+        if (
+            command.integration_types
+            and discord.IntegrationType.user_install in command.integration_types
+        ):
+            saved = self.debug_guilds
+            self.debug_guilds = None
+            try:
+                super().add_application_command(command)
+            finally:
+                self.debug_guilds = saved
+            return
+        super().add_application_command(command)
+
     async def on_ready(self):
         if self._booted or not self.user:
             return

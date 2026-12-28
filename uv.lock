@@ -13,7 +13,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "py-cord", specifier = ">=2.6.1" },
+    { name = "py-cord", specifier = ">=2.8.0" },
     { name = "python-dotenv", specifier = ">=1.0.1" },
 ]
 

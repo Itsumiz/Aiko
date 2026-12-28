@@ -56,11 +56,19 @@ class Info(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
 
-    @bridge.bridge_command(aliases=["p", "latency"], description="Check bot latency.")
+    @bridge.bridge_command(
+        aliases=["p", "latency"],
+        description="Check bot latency.",
+        **ui.USER_INSTALL,
+    )
     async def ping(self, ctx: bridge.BridgeContext):
         await ctx.respond(view=ui.notice(f"{emoji.get('ping')} Pong · `{self.bot.latency_ms}`"))
 
-    @bridge.bridge_command(aliases=["about", "status"], description="Show bot info and loaded modules.")
+    @bridge.bridge_command(
+        aliases=["about", "status"],
+        description="Show bot info and loaded modules.",
+        **ui.USER_INSTALL,
+    )
     async def info(self, ctx: bridge.BridgeContext):
         guild_id = ctx.guild.id if ctx.guild else None
         await ctx.respond(view=InfoView(self.bot, guild_id=guild_id))

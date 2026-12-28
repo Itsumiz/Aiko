@@ -37,7 +37,7 @@ CATEGORY_DESCRIPTIONS: dict[str, str] = {
     "roles": "Role management and self-role panels",
     "tags": "Reusable text snippets and quick triggers",
     "tickets": "Private support ticket panels and transcripts",
-    "utility": "User info, server info, avatars, and snipe",
+    "utility": "Avatars, banners, profiles, quotes, timestamps, and user-install tools",
 }
 
 PERM_LABELS: dict[str, str] = {

@@ -9,6 +9,18 @@ GREEN = 0x57F287
 YELLOW = 0xFEE75C
 RED = 0xED4245
 
+USER_INSTALL: dict = {
+    "integration_types": {
+        discord.IntegrationType.guild_install,
+        discord.IntegrationType.user_install,
+    },
+    "contexts": {
+        discord.InteractionContextType.guild,
+        discord.InteractionContextType.bot_dm,
+        discord.InteractionContextType.private_channel,
+    },
+}
+
 _REGISTRY: dict[str, type["PersistentView"]] = {}
 
 

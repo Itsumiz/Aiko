@@ -30,7 +30,7 @@
 
 Aiko is a lightweight, self-hosted Discord server bot designed around drop-in modules and zero package clutter. Every command works as both a slash command and a per-server prefix command, interactive panels use Discord Components V2 that auto-renew across restarts, and all state lives in a single SQLite WAL database.
 
-By the numbers: **11 modules**, **30 hybrid commands**, **14 persistent views**, **2 runtime dependencies** (`py-cord` and `python-dotenv`), **0 `__init__.py` files**, and **~50 MB RAM** in production.
+By the numbers: **11 modules**, **44 application commands** (18 user-installable across DMs & external servers), **14 persistent views**, **2 runtime dependencies** (`py-cord` and `python-dotenv`), **0 `__init__.py` files**, and **~50 MB RAM** in production.
 
 ## Quick Start
 
@@ -62,8 +62,8 @@ uv run start.py --check
 ✓ roles/roles.py
 ✓ tags/tags.py
 ✓ tickets/tickets.py
-✓ utility.py
-● ready · 11 modules · 30 commands
+✓ utility/utility.py
+● ready · 11 modules · 44 commands
 ```
 
 **[`^        back to top        ^`](#aiko)**
@@ -71,7 +71,7 @@ uv run start.py --check
 ## Features
 
 - **Drop-in module loader** — Any `.py` file inside `modules/` (flat or nested) defining `setup(bot)` is discovered via AST and loaded automatically; `_`-prefixed helpers are ignored and hot-reloaded alongside their parent module.
-- **Hybrid slash + prefix commands** — Built on `discord.ext.bridge` with per-server customizable prefixes, bare `@mention` help, short prefix aliases, and bot-wide safe `allowed_mentions`.
+- **Hybrid + user-installable commands** — Built on `discord.ext.bridge` with per-server prefixes, bare `@mention` help, safe `allowed_mentions`, and 18 global user-installable slash, User, and Message context menu commands that work in DMs, group chats, and servers without Aiko.
 - **Full Components V2 UI** — Multi-container cards, inline `Section` dashboards, `MediaGallery` image grids, inline `File` downloads, and `DesignerModal` forms (`RadioGroup`, `FileUpload`, `InputText`) that auto-register, persist across restarts, and refresh in place.
 - **Application emoji resolver** — Automatically syncs bot application and guild emojis (`core/emoji.py`) with permission checks and clean ASCII fallbacks whenever an icon isn't available.
 - **Global fuzzy argument parsing** — Members, roles, channels, and booleans resolve by mention, ID, exact/separator-normalized name (`modlog` -> `#mod-log`), prefix, substring, or high-confidence typo match, with ambiguity guards.
@@ -91,7 +91,7 @@ uv run start.py --check
 | `logs` | `/logs setup\|channel\|disable` | Inline `Section` toggle dashboard for deleted/edited messages, joins/leaves, role updates, voice state, and server changes. |
 | `prefix` | `/prefix list\|add\|remove\|reset` | Per-server multi-prefix manager with interactive panel and modal input. |
 | `help` | `/help [query]` | Per-category paginated CV2 help browser (and bare `@mention` trigger) showing active prefix, command details, aliases, and auto-detected permissions. |
-| `utility` | `/userinfo`, `/serverinfo`, `/avatar`, `/snipe` | CV2 profile/server cards, `MediaGallery` avatars (server + global) with inline `PNG · WEBP` links, and a `Manage Messages`-only CV2 snipe cache. |
+| `utility` | `/avatar`, `/banner`, `/userinfo`, `/quote`, `/timestamp`, `/snowflake`, `/color`, `/roll`, `/choose`, `/serverinfo`, `/snipe` + 7 context menus | User-installable CV2 tools (`Avatar`, `Banner`, `User Info`, `Quote`, `Extract Media`, `Inspect Raw`, `Bookmark`), `MediaGallery` avatars with inline `PNG · WEBP` links, and a `Manage Messages`-only CV2 snipe cache. |
 | `info` | `/ping`, `/info` | Latency check and auto-renewing runtime status card. |
 | `dev` | `/module list\|load\|unload\|reload\|sync\|emojis` | Owner-only paginated `Section` dashboard with per-module inline hot-reload, slash command sync, and live emoji refresh. |
 | `errors` | *(listeners)* | Global handler for slash, prefix, view, modal, and gateway event errors with short crash IDs and optional error channel reporting. |

@@ -170,45 +170,18 @@ class Utility(commands.Cog):
             else ui.ACCENT
         )
 
-        embed = discord.Embed(color=color)
+        links = [
+            f"[PNG]({av.with_format('png').with_size(1024).url})",
+            f"[WEBP]({av.with_format('webp').with_size(1024).url})",
+        ]
+        if av.is_animated():
+            links.append(f"[GIF]({av.with_format('gif').with_size(1024).url})")
+
+        embed = discord.Embed(description=" · ".join(links), color=color)
         embed.set_author(name=f"{target.display_name} (@{target.name})")
         embed.set_image(url=av.with_size(1024).url)
         embed.set_footer(text=f"ID {target.id}")
-
-        link_view = discord.ui.View(timeout=None)
-        link_view.add_item(
-            discord.ui.Button(
-                label="PNG",
-                style=discord.ButtonStyle.link,
-                url=av.with_format("png").with_size(1024).url,
-            )
-        )
-        link_view.add_item(
-            discord.ui.Button(
-                label="WEBP",
-                style=discord.ButtonStyle.link,
-                url=av.with_format("webp").with_size(1024).url,
-            )
-        )
-        if av.is_animated():
-            link_view.add_item(
-                discord.ui.Button(
-                    label="GIF",
-                    style=discord.ButtonStyle.link,
-                    url=av.with_format("gif").with_size(1024).url,
-                )
-            )
-        global_av = getattr(target, "avatar", None)
-        if global_av and global_av.url != av.url:
-            link_view.add_item(
-                discord.ui.Button(
-                    label="Global Avatar",
-                    style=discord.ButtonStyle.link,
-                    url=global_av.with_size(1024).url,
-                )
-            )
-
-        await ctx.respond(embed=embed, view=link_view)
+        await ctx.respond(embed=embed)
 
     @bridge.bridge_command(
         aliases=["s"],

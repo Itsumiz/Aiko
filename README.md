@@ -18,6 +18,9 @@ Aiko/
     ├── info.py       # /ping, /info (persistent V2 card)
     ├── prefix.py     # /prefix list|add|remove|reset (persistent V2 panel)
     ├── dev.py        # /module list|load|unload|reload|sync (persistent V2 panel)
+    ├── logs/         # /logs setup|channel|disable (toggleable V2 audit logs)
+    ├── roles/        # /role give|remove|toggle|info + /selfrole setup|panel
+    ├── mod/          # /ban, /unban, /kick, /timeout, /purge, /warn, /warnings
     └── tickets/      # /ticket setup|panel|open|add|remove|rename|close (persistent V2)
 ```
 

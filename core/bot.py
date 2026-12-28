@@ -20,6 +20,7 @@ class Aiko(bridge.Bot):
     def __init__(self):
         intents = discord.Intents.default()
         intents.message_content = True
+        intents.members = True
 
         self.db = Database()
         super().__init__(

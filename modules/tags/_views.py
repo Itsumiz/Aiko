@@ -10,7 +10,7 @@ from modules.tags._store import (
     get_tag_store,
 )
 
-TAGS_PER_PAGE = 8
+TAGS_PER_PAGE = 5
 SAFE_MENTIONS = discord.AllowedMentions(
     everyone=False,
     roles=False,
@@ -170,17 +170,49 @@ class TagBrowserView(ui.PersistentView):
         chunk = tags[idx * TAGS_PER_PAGE : (idx + 1) * TAGS_PER_PAGE]
 
         px_label = f"`{tag_prefix}`" if tag_prefix else "*not set*"
-        lines = [f"### {emoji.get('tags')} Tags ({len(tags)})"]
+        items: list[discord.ui.ViewItem] = [
+            discord.ui.TextDisplay(
+                f"### {emoji.get('tags')} Tags ({len(tags)})\n"
+                f"-# Prefix {px_label} · Click Send or pick a tag below to edit"
+            ),
+            discord.ui.Separator(),
+        ]
 
         if chunk:
-            for t in chunk:
+            for slot, t in enumerate(chunk):
                 trigger = f"{tag_prefix}{t.name}" if tag_prefix else t.name
                 uses = f"{t.uses} use{'s' if t.uses != 1 else ''}"
-                lines.append(f"`{trigger}` — {_clip(t.content)}  ·  *{uses}*")
+                row_btn = discord.ui.Button(
+                    label="Send",
+                    emoji=emoji.obj("send"),
+                    style=discord.ButtonStyle.success,
+                    custom_id=f"aiko:tag:row:{slot}",
+                )
+                row_btn.callback = self._make_row_send(slot)
+                items.append(
+                    discord.ui.Section(
+                        discord.ui.TextDisplay(
+                            f"`{trigger}` · *{uses}*\n-# {_clip(t.content, 55)}"
+                        ),
+                        accessory=row_btn,
+                    )
+                )
         else:
-            lines.append("*No tags yet — click **+ New** to create one.*")
-
-        lines.append(f"\n-# Tag prefix: {px_label}  ·  Set with `tag prefix <char>`")
+            items.append(
+                discord.ui.TextDisplay("*No tags yet — click **New** to create one.*")
+            )
+            # Register persistent slot handlers on fallback instance (guild_id=None)
+            if guild_id is None:
+                fallback_btns = []
+                for slot in range(TAGS_PER_PAGE):
+                    b = discord.ui.Button(
+                        label="Send",
+                        style=discord.ButtonStyle.success,
+                        custom_id=f"aiko:tag:row:{slot}",
+                    )
+                    b.callback = self._make_row_send(slot)
+                    fallback_btns.append(b)
+                items.append(discord.ui.ActionRow(*fallback_btns))
 
         options = [
             discord.SelectOption(
@@ -194,7 +226,7 @@ class TagBrowserView(ui.PersistentView):
             options = [discord.SelectOption(label="No tags", value="__none__")]
 
         select = discord.ui.Select(
-            placeholder="Inspect or edit a tag...",
+            placeholder="Inspect, edit, or delete a tag...",
             options=options,
             disabled=not chunk,
             custom_id="aiko:tag:pick",
@@ -235,15 +267,29 @@ class TagBrowserView(ui.PersistentView):
         new_btn.callback = self._on_new
         close_btn.callback = self._on_close
 
-        self.add_item(
-            discord.ui.Container(
-                discord.ui.TextDisplay("\n".join(lines)),
-                discord.ui.Separator(),
-                discord.ui.ActionRow(select),
-                discord.ui.ActionRow(prev_btn, page_btn, next_btn, new_btn, close_btn),
-                color=ui.ACCENT,
-            )
-        )
+        items.append(discord.ui.Separator())
+        items.append(discord.ui.ActionRow(select))
+        items.append(discord.ui.ActionRow(prev_btn, page_btn, next_btn, new_btn, close_btn))
+        self.add_item(discord.ui.Container(*items, color=ui.ACCENT))
+
+    def _make_row_send(self, slot: int):
+        async def _cb(interaction: discord.Interaction) -> None:
+            if not interaction.guild_id:
+                return
+            store = get_tag_store(self.bot)
+            tags = store.list_tags(interaction.guild_id)
+            idx = self._current_page(interaction)
+            chunk = tags[idx * TAGS_PER_PAGE : (idx + 1) * TAGS_PER_PAGE]
+            if slot >= len(chunk):
+                return await interaction.response.send_message(
+                    view=ui.err("Tag list changed — refresh and try again."),
+                    ephemeral=True,
+                )
+            tag = chunk[slot]
+            store.increment_uses(tag.guild_id, tag.name)
+            await interaction.response.send_message(tag.content, allowed_mentions=SAFE_MENTIONS)
+
+        return _cb
 
     def _current_page(self, interaction: discord.Interaction) -> int:
         if "page_index" in self.state:

@@ -88,28 +88,47 @@ def _fmt_size(size: int) -> str:
     return f"{size / (1024 * 1024):.1f} MB"
 
 
-def _build_proof_embed(
-    attachments: list[ProofAttachment],
+def _build_proof_container(
     *,
     color: int,
     footer: str,
-) -> discord.Embed:
-    proof = discord.Embed(title="Attached Proof", color=color)
-    primary_img = next((a.filename for a in attachments if a.is_image), None)
-    if primary_img:
-        proof.set_image(url=f"attachment://{primary_img}")
-    extras = [
-        f"• `{a.filename}` ({_fmt_size(a.size)})"
-        for a in attachments
-        if a.filename != primary_img
+    attachments: list[ProofAttachment] | None = None,
+    proof_url: str | None = None,
+) -> discord.ui.Container | None:
+    """Build a CV2 proof container with native MediaGallery for images and File blocks for docs."""
+    items: list[discord.ui.ViewItem] = [
+        discord.ui.TextDisplay(f"### {emoji.get('proof')} Attached Proof")
     ]
-    if extras:
-        proof.description = "\n".join(extras)
-    proof.set_footer(text=footer)
-    return proof
+
+    if attachments:
+        gallery = [
+            discord.MediaGalleryItem(f"attachment://{a.filename}")
+            for a in attachments
+            if a.is_image
+        ]
+        file_blocks = [
+            discord.ui.File(f"attachment://{a.filename}")
+            for a in attachments
+            if not a.is_image
+        ]
+        if gallery:
+            items.append(discord.ui.MediaGallery(*gallery[:10]))
+        items.extend(file_blocks)
+        items.append(discord.ui.TextDisplay(f"-# {footer}"))
+        return discord.ui.Container(*items, color=color)
+
+    if proof_url:
+        if proof_url.split("?")[0].lower().endswith(_IMAGE_EXTS):
+            items.append(discord.ui.MediaGallery(discord.MediaGalleryItem(proof_url)))
+        else:
+            items.append(discord.ui.TextDisplay(f"[Open attachment]({proof_url})"))
+        items.append(discord.ui.TextDisplay(f"-# {footer}"))
+        return discord.ui.Container(*items, color=color)
+
+    return None
 
 
-def build_dm_embeds(
+def build_dm_view(
     guild: discord.Guild,
     *,
     action: str,
@@ -117,35 +136,48 @@ def build_dm_embeds(
     reason: str,
     duration: str | None = None,
     attachments: list[ProofAttachment] | None = None,
-) -> list[discord.Embed]:
-    """Build 1 or 2 embeds to notify a member about a moderation action."""
+) -> discord.ui.DesignerView:
+    """Build a clean CV2 notice (with optional MediaGallery proof container) for target DMs."""
     label, color = ACTION_STYLE.get(action, (action.title(), ui.ACCENT))
     verb = _DM_VERB.get(action, f"Moderation action (**{action}**) in")
     ts = int(datetime.now(UTC).timestamp())
+    icon = emoji.get(action, "")
+    heading = f"{icon} {label} · {guild.name}".strip()
 
-    embed = discord.Embed(
-        title=f"{label} · {guild.name}",
-        description=f"{verb} **{guild.name}**.",
-        color=color,
+    header = discord.ui.TextDisplay(f"### {heading}\n{verb} **{guild.name}**.")
+    top: discord.ui.ViewItem = (
+        discord.ui.Section(header, accessory=discord.ui.Thumbnail(guild.icon.url))
+        if guild.icon
+        else header
     )
-    if guild.icon:
-        embed.set_author(name=guild.name, icon_url=guild.icon.url)
-    embed.add_field(name="Moderator", value=f"{moderator.display_name} (`@{moderator.name}`)", inline=True)
-    if duration:
-        embed.add_field(name="Duration", value=f"`{duration}`", inline=True)
-    embed.add_field(name="Date", value=f"<t:{ts}:F>", inline=False)
-    embed.add_field(name="Reason", value=reason, inline=False)
 
-    embeds = [embed]
-    if attachments:
-        embeds.append(
-            _build_proof_embed(
-                attachments,
-                color=color,
-                footer=f"{len(attachments)} attachment(s)",
-            )
+    detail_lines = [
+        f"**Moderator** {moderator.display_name} (`@{moderator.name}`)",
+        f"**Date** <t:{ts}:F>",
+    ]
+    if duration:
+        detail_lines.append(f"**Duration** `{duration}`")
+    detail_lines.append(f"**Reason** {reason}")
+
+    containers: list[discord.ui.ViewItem] = [
+        discord.ui.Container(
+            top,
+            discord.ui.Separator(),
+            discord.ui.TextDisplay("\n".join(detail_lines)),
+            color=color,
         )
-    return embeds
+    ]
+
+    if attachments:
+        proof = _build_proof_container(
+            color=color,
+            footer=f"{len(attachments)} attachment(s)",
+            attachments=attachments,
+        )
+        if proof:
+            containers.append(proof)
+
+    return discord.ui.DesignerView(*containers)
 
 
 async def notify_target_dm(
@@ -159,11 +191,11 @@ async def notify_target_dm(
     attachments: list[ProofAttachment] | None = None,
     timeout_seconds: float = 1.5,
 ) -> bool:
-    """Best-effort DM notification with a strict timeout so emergency bans stay fast."""
+    """Best-effort CV2 DM notification with a strict timeout so emergency bans stay fast."""
     if getattr(target, "bot", False):
         return False
 
-    embeds = build_dm_embeds(
+    view = build_dm_view(
         guild,
         action=action,
         moderator=moderator,
@@ -174,7 +206,7 @@ async def notify_target_dm(
     files = [a.to_file() for a in attachments] if attachments else []
     try:
         await asyncio.wait_for(
-            target.send(embeds=embeds, files=files),
+            target.send(view=view, files=files),
             timeout=timeout_seconds,
         )
         return True
@@ -182,7 +214,7 @@ async def notify_target_dm(
         return False
 
 
-def build_case_embeds(
+def build_case_view(
     bot,
     guild: discord.Guild,
     case: ModCase,
@@ -190,9 +222,11 @@ def build_case_embeds(
     include_jump: bool = False,
     attachments: list[ProofAttachment] | None = None,
     dm_sent: bool | None = None,
-) -> list[discord.Embed]:
-    """Build 1 or 2 clean Discord embeds (Case + Profiles, plus Proof embed if attached)."""
+) -> discord.ui.DesignerView:
+    """Build a multi-container CV2 case card (Case + Target profile, plus Proof MediaGallery)."""
     label, color = ACTION_STYLE.get(case.action, (case.action.title(), ui.ACCENT))
+    icon = emoji.get(case.action, "")
+    title = f"{icon} {label} · Case #{case.case_id}".strip()
 
     mod = guild.get_member(case.mod_id) or bot.get_user(case.mod_id)
     target = (
@@ -201,70 +235,67 @@ def build_case_embeds(
         else None
     )
 
-    embed = discord.Embed(
-        title=f"{emoji.get(case.action, '')} {label} · Case #{case.case_id}".strip(),
-        color=color,
-    )
-
-    # Clearly labeled target profile at top (avatar belongs to the labeled person)
     if target:
-        embed.set_author(
-            name=f"Target: {target.display_name} (@{target.name})",
-            icon_url=target.display_avatar.url,
-        )
         created = discord.utils.format_dt(target.created_at, style="D")
-        target_val = f"{target.mention}\n`{target.id}`\nCreated {created}"
+        top_text = discord.ui.TextDisplay(
+            f"### {title}\n"
+            f"**Target** {target.mention} (`@{target.name}`)\n"
+            f"-# ID `{target.id}` · Created {created}"
+        )
+        top: discord.ui.ViewItem = discord.ui.Section(
+            top_text,
+            accessory=discord.ui.Thumbnail(target.display_avatar.url),
+        )
     elif case.target_id:
-        embed.set_author(name=f"Target ID: {case.target_id}")
-        target_val = f"<@{case.target_id}>\n`{case.target_id}`"
+        top = discord.ui.TextDisplay(
+            f"### {title}\n**Target** <@{case.target_id}> (`{case.target_id}`)"
+        )
     else:
-        target_val = "Channel action"
+        top = discord.ui.TextDisplay(f"### {title}\n**Target** Channel action")
 
-    # Moderator stated once
-    mod_val = f"{mod.mention}\n`{mod.id}`" if mod else f"<@{case.mod_id}>\n`{case.mod_id}`"
-
-    embed.add_field(name="Target", value=target_val, inline=True)
-    embed.add_field(name="Moderator", value=mod_val, inline=True)
-
-    # Date stated once (full unambiguous weekday + date + time)
-    meta_lines = [f"<t:{case.created_at}:F>"]
+    mod_text = f"{mod.mention} (`{mod.id}`)" if mod else f"<@{case.mod_id}> (`{case.mod_id}`)"
+    body_lines = [
+        f"**Moderator** {mod_text}",
+        f"**Date** <t:{case.created_at}:F>",
+    ]
     if case.duration:
-        meta_lines.append(f"Duration: `{case.duration}`")
+        body_lines.append(f"**Duration** `{case.duration}`")
     if case.channel_id:
-        meta_lines.append(f"Channel: <#{case.channel_id}>")
-    embed.add_field(name="Details", value="\n".join(meta_lines), inline=False)
-
-    embed.add_field(name="Reason", value=case.reason, inline=False)
+        body_lines.append(f"**Channel** <#{case.channel_id}>")
+    body_lines.append(f"**Reason** {case.reason}")
 
     if include_jump and case.log_channel_id and case.log_message_id:
         url = f"https://discord.com/channels/{case.guild_id}/{case.log_channel_id}/{case.log_message_id}"
-        embed.add_field(name="Mod Log", value=f"[Jump to log]({url})", inline=False)
+        body_lines.append(f"[Jump to mod log]({url})")
 
     footer_parts = [f"Case #{case.case_id}"]
     if dm_sent is not None:
         footer_parts.append("DM sent" if dm_sent else "DM unavailable")
-    embed.set_footer(text=" · ".join(footer_parts))
+    body_lines.append(f"-# {' · '.join(footer_parts)}")
 
-    embeds = [embed]
-
-    if attachments:
-        embeds.append(
-            _build_proof_embed(
-                attachments,
-                color=color,
-                footer=f"Case #{case.case_id} · {len(attachments)} attachment(s)",
-            )
+    containers: list[discord.ui.ViewItem] = [
+        discord.ui.Container(
+            top,
+            discord.ui.Separator(),
+            discord.ui.TextDisplay("\n".join(body_lines)),
+            color=color,
         )
-    elif case.proof_url:
-        proof = discord.Embed(title="Attached Proof", color=color)
-        if case.proof_url.split("?")[0].lower().endswith(_IMAGE_EXTS):
-            proof.set_image(url=case.proof_url)
-        else:
-            proof.description = f"[Open attachment]({case.proof_url})"
-        proof.set_footer(text=f"Case #{case.case_id}")
-        embeds.append(proof)
+    ]
 
-    return embeds
+    proof = _build_proof_container(
+        color=color,
+        footer=(
+            f"Case #{case.case_id} · {len(attachments)} attachment(s)"
+            if attachments
+            else f"Case #{case.case_id}"
+        ),
+        attachments=attachments,
+        proof_url=None if attachments else case.proof_url,
+    )
+    if proof:
+        containers.append(proof)
+
+    return discord.ui.DesignerView(*containers)
 
 
 async def dispatch_case_log(
@@ -275,7 +306,7 @@ async def dispatch_case_log(
     attachments: list[ProofAttachment] | None = None,
     dm_sent: bool | None = None,
 ) -> None:
-    """Post 1 or 2 rich embeds to dedicated /modlog channel (or fallback to /logs)."""
+    """Post multi-container CV2 case card to dedicated /modlog channel (or fallback to /logs)."""
     store = get_mod_store(bot)
     ch_id = store.get_modlog_channel(guild.id)
 
@@ -291,10 +322,10 @@ async def dispatch_case_log(
     if not isinstance(channel, discord.TextChannel):
         return
 
-    embeds = build_case_embeds(bot, guild, case, attachments=attachments, dm_sent=dm_sent)
+    view = build_case_view(bot, guild, case, attachments=attachments, dm_sent=dm_sent)
     files = [a.to_file() for a in attachments] if attachments else []
     try:
-        msg = await channel.send(embeds=embeds, files=files)
+        msg = await channel.send(view=view, files=files)
         saved_url = msg.attachments[0].url if msg.attachments else case.proof_url
         store.set_case_log_message(guild.id, case.case_id, channel.id, msg.id, proof_url=saved_url)
     except discord.HTTPException:
@@ -310,8 +341,7 @@ async def refresh_case_log(bot, guild: discord.Guild, case: ModCase) -> None:
         return
     try:
         msg = await channel.fetch_message(case.log_message_id)
-        embeds = build_case_embeds(bot, guild, case)
-        await msg.edit(embeds=embeds)
+        await msg.edit(view=build_case_view(bot, guild, case))
     except discord.HTTPException:
         pass
 

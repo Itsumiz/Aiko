@@ -1,7 +1,12 @@
+import io
+
 import discord
 
 from core import emoji, ui
 from modules.tickets._store import TicketRecord, TicketStore, build_transcript
+
+_IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp")
+_MAX_UPLOAD_BYTES = 8 * 1024 * 1024
 
 
 def get_store(bot) -> TicketStore:
@@ -16,16 +21,24 @@ def is_staff(member: discord.Member, staff_role_id: int | None) -> bool:
     return bool(staff_role_id and any(r.id == staff_role_id for r in member.roles))
 
 
+def _is_image(att: discord.Attachment) -> bool:
+    if att.content_type and att.content_type.startswith("image/"):
+        return True
+    return att.filename.lower().endswith(_IMAGE_EXTS)
+
+
 async def create_ticket_channel(
     bot,
     guild: discord.Guild,
     member: discord.Member,
     reason: str = "",
+    *,
+    topic: str | None = None,
+    uploads: list[discord.Attachment] | None = None,
 ) -> tuple[discord.TextChannel, TicketRecord]:
     store = get_store(bot)
     cfg = store.get_config(guild.id)
 
-    # Reuse existing open ticket if channel still exists
     existing = store.get_open_ticket_for_user(guild.id, member.id)
     if existing:
         existing_ch = guild.get_channel(existing.channel_id)
@@ -33,7 +46,6 @@ async def create_ticket_channel(
             raise ValueError(f"You already have an open ticket: {existing_ch.mention}")
         store.delete_ticket(existing.channel_id)
 
-    # Resolve or auto-create category so setup works out of the box
     category = guild.get_channel(cfg.category_id) if cfg.category_id else None
     if not isinstance(category, discord.CategoryChannel):
         category = discord.utils.get(guild.categories, name="Tickets")
@@ -70,25 +82,60 @@ async def create_ticket_channel(
         )
 
     number = store.next_number(guild.id)
+    prefix_slug = topic.lower() if topic else "ticket"
     channel = await guild.create_text_channel(
-        name=f"ticket-{number:04d}",
+        name=f"{prefix_slug}-{number:04d}",
         category=category,
         overwrites=overwrites,
         topic=f"Ticket #{number:04d} · {member} ({member.id})",
         reason=f"Ticket opened by {member}",
     )
 
+    full_reason = f"[{topic}] {reason}".strip() if (topic and reason) else (topic or reason)
     record = store.create_ticket(
         channel_id=channel.id,
         guild_id=guild.id,
         owner_id=member.id,
         number=number,
-        reason=reason,
+        reason=full_reason,
     )
 
-    view = TicketOpenView(bot, channel_id=channel.id)
+    view = TicketOpenView(bot, channel_id=channel.id, guild_id=guild.id)
     msg = await channel.send(view=view)
     view.track(msg)
+
+    # If the user uploaded screenshots/files inside the Open Ticket modal, render them in a CV2 MediaGallery
+    if uploads:
+        files: list[discord.File] = []
+        gallery_items: list[discord.MediaGalleryItem] = []
+        file_blocks: list[discord.ui.File] = []
+
+        for idx, att in enumerate(uploads[:4]):
+            if att.size > _MAX_UPLOAD_BYTES:
+                continue
+            try:
+                raw = await att.read()
+            except discord.HTTPException:
+                continue
+            fname = f"ticket_{idx}_{att.filename.replace(' ', '_')}"
+            files.append(discord.File(io.BytesIO(raw), filename=fname))
+            if _is_image(att):
+                gallery_items.append(discord.MediaGalleryItem(f"attachment://{fname}"))
+            else:
+                file_blocks.append(discord.ui.File(f"attachment://{fname}"))
+
+        if files:
+            c_items: list[discord.ui.ViewItem] = [
+                discord.ui.TextDisplay(f"### {emoji.get('proof')} Attached Files")
+            ]
+            if gallery_items:
+                c_items.append(discord.ui.MediaGallery(*gallery_items))
+            c_items.extend(file_blocks)
+            await channel.send(
+                view=discord.ui.DesignerView(discord.ui.Container(*c_items, color=ui.ACCENT)),
+                files=files,
+            )
+
     return channel, record
 
 
@@ -116,21 +163,59 @@ async def lock_ticket_channel(
     return updated
 
 
+def _transcript_view(ticket: TicketRecord, filename: str) -> discord.ui.DesignerView:
+    """CV2 container with the downloadable transcript file embedded inline."""
+    return discord.ui.DesignerView(
+        discord.ui.Container(
+            discord.ui.TextDisplay(
+                f"### {emoji.get('transcript')} Transcript · Ticket #{ticket.number:04d}\n"
+                f"**Owner** <@{ticket.owner_id}> · **Reason** {ticket.reason or '*none*'}"
+            ),
+            discord.ui.File(f"attachment://{filename}"),
+            color=ui.ACCENT,
+        )
+    )
+
+
 class OpenTicketModal(discord.ui.DesignerModal):
     def __init__(self, bot):
         super().__init__(title="Open a Ticket")
         self.bot = bot
+
+        self.topic_radio = discord.ui.RadioGroup(
+            options=[
+                discord.RadioGroupOption(label="Support", value="Support", description="General help or questions", default=True),
+                discord.RadioGroupOption(label="Report", value="Report", description="Report a member or issue"),
+                discord.RadioGroupOption(label="Appeal", value="Appeal", description="Appeal a warning or punishment"),
+                discord.RadioGroupOption(label="Other", value="Other", description="Anything else"),
+            ],
+            required=True,
+        )
         self.reason_input = discord.ui.InputText(
             style=discord.InputTextStyle.paragraph,
             placeholder="Briefly describe what you need help with...",
             max_length=300,
             required=False,
         )
+        self.file_upload = discord.ui.FileUpload(
+            min_values=0,
+            max_values=4,
+            required=False,
+        )
+
+        self.add_item(discord.ui.Label("Topic", self.topic_radio))
         self.add_item(
             discord.ui.Label(
-                "Reason",
+                "Details",
                 self.reason_input,
                 description="Optional — helps staff help you faster",
+            )
+        )
+        self.add_item(
+            discord.ui.Label(
+                "Screenshots / Files",
+                self.file_upload,
+                description="Optional — attach up to 4 files",
             )
         )
 
@@ -142,7 +227,9 @@ class OpenTicketModal(discord.ui.DesignerModal):
             )
 
         await interaction.response.defer(ephemeral=True)
+        topic = self.topic_radio.value or "Support"
         reason = (self.reason_input.value or "").strip()
+        uploads = list(self.file_upload.values) if self.file_upload.values else []
 
         try:
             channel, _ = await create_ticket_channel(
@@ -150,6 +237,8 @@ class OpenTicketModal(discord.ui.DesignerModal):
                 interaction.guild,
                 interaction.user,
                 reason,
+                topic=topic,
+                uploads=uploads,
             )
         except ValueError as err:
             return await interaction.followup.send(view=ui.warn(str(err)), ephemeral=True)
@@ -300,6 +389,7 @@ class TicketOpenView(ui.PersistentView):
 
     def build(self) -> None:
         channel_id = self.state.get("channel_id")
+        guild_id = self.state.get("guild_id")
         store = get_store(self.bot)
         ticket = store.get_ticket(channel_id)
 
@@ -310,6 +400,11 @@ class TicketOpenView(ui.PersistentView):
 
         cfg = store.get_config(ticket.guild_id) if ticket else None
         staff_ping = f" · <@&{cfg.staff_role_id}>" if (cfg and cfg.staff_role_id) else ""
+
+        guild = self.bot.get_guild(ticket.guild_id if ticket else guild_id) if (ticket or guild_id) else None
+        opener = (guild.get_member(ticket.owner_id) if (guild and ticket) else None) or (
+            self.bot.get_user(ticket.owner_id) if ticket else None
+        )
 
         claim_label = "Unclaim" if (ticket and ticket.claimed_by) else "Claim"
         claim_btn = discord.ui.Button(
@@ -327,13 +422,20 @@ class TicketOpenView(ui.PersistentView):
         claim_btn.callback = self._on_claim
         close_btn.callback = self._on_close
 
+        header_text = discord.ui.TextDisplay(
+            f"### {emoji.get('tickets')} {title}\n"
+            f"Open · **Owner** {owner}{staff_ping} · **Staff** {claimed}\n"
+            f"-# {reason}"
+        )
+        top: discord.ui.ViewItem = (
+            discord.ui.Section(header_text, accessory=discord.ui.Thumbnail(opener.display_avatar.url))
+            if opener
+            else header_text
+        )
+
         self.add_item(
             discord.ui.Container(
-                discord.ui.TextDisplay(
-                    f"### {emoji.get('tickets')} {title}\n"
-                    f"Open · {owner}{staff_ping} · **Staff** {claimed}\n"
-                    f"-# {reason}"
-                ),
+                top,
                 discord.ui.ActionRow(claim_btn, close_btn),
                 color=ui.GREEN,
             )
@@ -359,7 +461,7 @@ class TicketOpenView(ui.PersistentView):
 
         new_claimer = None if ticket.claimed_by == interaction.user.id else interaction.user.id
         store.set_claimed(interaction.channel_id, new_claimer)
-        await self.renew(interaction, channel_id=interaction.channel_id)
+        await self.renew(interaction, channel_id=interaction.channel_id, guild_id=interaction.guild_id)
 
     async def _on_close(self, interaction: discord.Interaction) -> None:
         if not isinstance(interaction.channel, discord.TextChannel) or not isinstance(
@@ -385,7 +487,11 @@ class TicketOpenView(ui.PersistentView):
             )
 
         await lock_ticket_channel(self.bot, interaction.channel, interaction.user)
-        closed_view = TicketClosedView(self.bot, channel_id=interaction.channel_id)
+        closed_view = TicketClosedView(
+            self.bot,
+            channel_id=interaction.channel_id,
+            guild_id=interaction.guild_id,
+        )
         closed_view.track(interaction.message)
         await interaction.response.edit_message(view=closed_view)
 
@@ -395,11 +501,17 @@ class TicketClosedView(ui.PersistentView):
 
     def build(self) -> None:
         channel_id = self.state.get("channel_id")
+        guild_id = self.state.get("guild_id")
         ticket = get_store(self.bot).get_ticket(channel_id)
 
         title = f"Ticket #{ticket.number:04d}" if ticket else "Ticket"
         owner = f"<@{ticket.owner_id}>" if ticket else "—"
         closer = f"<@{ticket.closed_by}>" if (ticket and ticket.closed_by) else "—"
+
+        guild = self.bot.get_guild(ticket.guild_id if ticket else guild_id) if (ticket or guild_id) else None
+        opener = (guild.get_member(ticket.owner_id) if (guild and ticket) else None) or (
+            self.bot.get_user(ticket.owner_id) if ticket else None
+        )
 
         reopen_btn = discord.ui.Button(
             label="Reopen",
@@ -423,12 +535,19 @@ class TicketClosedView(ui.PersistentView):
         transcript_btn.callback = self._on_transcript
         delete_btn.callback = self._on_delete
 
+        header_text = discord.ui.TextDisplay(
+            f"### {emoji.get('lock')} {title}\n"
+            f"Closed by {closer} · **Owner** {owner}"
+        )
+        top: discord.ui.ViewItem = (
+            discord.ui.Section(header_text, accessory=discord.ui.Thumbnail(opener.display_avatar.url))
+            if opener
+            else header_text
+        )
+
         self.add_item(
             discord.ui.Container(
-                discord.ui.TextDisplay(
-                    f"### {emoji.get('lock')} {title}\n"
-                    f"Closed by {closer} · **Owner** {owner}"
-                ),
+                top,
                 discord.ui.ActionRow(reopen_btn, transcript_btn, delete_btn),
                 color=ui.YELLOW,
             )
@@ -469,7 +588,11 @@ class TicketClosedView(ui.PersistentView):
             )
 
         store.set_status(interaction.channel_id, "open", closed_by=None)
-        open_view = TicketOpenView(self.bot, channel_id=interaction.channel_id)
+        open_view = TicketOpenView(
+            self.bot,
+            channel_id=interaction.channel_id,
+            guild_id=interaction.guild_id,
+        )
         open_view.track(interaction.message)
         await interaction.response.edit_message(view=open_view)
 
@@ -482,7 +605,11 @@ class TicketClosedView(ui.PersistentView):
 
         await interaction.response.defer(ephemeral=True)
         file = await build_transcript(interaction.channel, ticket)
-        await interaction.followup.send(file=file, ephemeral=True)
+        await interaction.followup.send(
+            view=_transcript_view(ticket, file.filename),
+            file=file,
+            ephemeral=True,
+        )
 
     async def _on_delete(self, interaction: discord.Interaction) -> None:
         if not await self._guard_staff(interaction):
@@ -501,7 +628,7 @@ class TicketClosedView(ui.PersistentView):
             if isinstance(log_ch, discord.TextChannel):
                 file = await build_transcript(interaction.channel, ticket)
                 await log_ch.send(
-                    f"✦ Transcript · **Ticket #{ticket.number:04d}** (<@{ticket.owner_id}>)",
+                    view=_transcript_view(ticket, file.filename),
                     file=file,
                 )
 

@@ -3,19 +3,22 @@ import discord
 from core import emoji, ui
 from modules.logs._store import LOG_EVENTS, get_log_store
 
+_EVENT_META: dict[str, tuple[str, str]] = {
+    "messages": ("message", "Deleted & edited messages"),
+    "members": ("user", "Joins, leaves, and role updates"),
+    "mod": ("mod", "Moderation actions & cases"),
+    "voice": ("voice", "Voice joins, leaves, and moves"),
+    "server": ("channel", "Channel & role changes"),
+}
+
 
 class LogSetupView(ui.PersistentView):
-    """Interactive Components V2 setup panel for server logging."""
+    """Native-style Components V2 settings dashboard with inline toggle buttons."""
 
     def build(self) -> None:
         guild_id = self.state.get("guild_id")
         cfg = get_log_store(self.bot).get(guild_id)
-
         ch_text = f"<#{cfg.channel_id}>" if cfg.channel_id else "*disabled*"
-        status_line = "  ".join(
-            f"{emoji.get('on') if k in cfg.enabled else emoji.get('off')} {label}"
-            for k, label in LOG_EVENTS.items()
-        )
 
         ch_select = discord.ui.Select(
             select_type=discord.ComponentType.channel_select,
@@ -25,17 +28,6 @@ class LogSetupView(ui.PersistentView):
         )
         ch_select.callback = self._on_channel
 
-        toggle_buttons: list[discord.ui.Button] = []
-        for key, label in LOG_EVENTS.items():
-            active = key in cfg.enabled
-            btn = discord.ui.Button(
-                label=label,
-                style=discord.ButtonStyle.success if active else discord.ButtonStyle.secondary,
-                custom_id=f"aiko:logs:toggle:{key}",
-            )
-            btn.callback = self._make_toggle(key)
-            toggle_buttons.append(btn)
-
         disable_btn = discord.ui.Button(
             label="Disable Logs",
             style=discord.ButtonStyle.danger,
@@ -44,20 +36,35 @@ class LogSetupView(ui.PersistentView):
         )
         disable_btn.callback = self._on_disable
 
-        self.add_item(
-            discord.ui.Container(
-                discord.ui.TextDisplay(
-                    f"### {emoji.get('logs')} Server Logs\n"
-                    f"**Channel** {ch_text}\n"
-                    f"{status_line}"
-                ),
-                discord.ui.ActionRow(ch_select),
-                discord.ui.ActionRow(*toggle_buttons),
-                discord.ui.ActionRow(disable_btn),
-                discord.ui.TextDisplay("-# Changes save automatically"),
-                color=ui.ACCENT,
+        items: list[discord.ui.ViewItem] = [
+            discord.ui.TextDisplay(
+                f"### {emoji.get('logs')} Server Logs\n**Channel** {ch_text}"
+            ),
+            discord.ui.ActionRow(ch_select),
+            discord.ui.Separator(),
+        ]
+
+        for key, label in LOG_EVENTS.items():
+            active = key in cfg.enabled
+            icon_key, desc = _EVENT_META.get(key, ("logs", label))
+            btn = discord.ui.Button(
+                label="On" if active else "Off",
+                style=discord.ButtonStyle.success if active else discord.ButtonStyle.secondary,
+                custom_id=f"aiko:logs:toggle:{key}",
             )
-        )
+            btn.callback = self._make_toggle(key)
+            items.append(
+                discord.ui.Section(
+                    discord.ui.TextDisplay(
+                        f"{emoji.get(icon_key)} **{label}**\n-# {desc}"
+                    ),
+                    accessory=btn,
+                )
+            )
+
+        items.append(discord.ui.Separator())
+        items.append(discord.ui.ActionRow(disable_btn))
+        self.add_item(discord.ui.Container(*items, color=ui.ACCENT))
 
     async def _on_channel(self, interaction: discord.Interaction) -> None:
         if not await self.require_perm(interaction, "manage_guild"):

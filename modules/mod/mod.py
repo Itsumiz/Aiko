@@ -12,7 +12,7 @@ from modules.mod._views import (
     BanConfirmView,
     ModLogSetupView,
     ProofAttachment,
-    build_case_embeds,
+    build_case_view,
     dispatch_case_log,
     extract_prefix_attachments,
     notify_target_dm,
@@ -263,8 +263,7 @@ class Moderation(commands.Cog):
         record = get_mod_store(self.bot).get_case(ctx.guild.id, number)
         if not record:
             return await ctx.respond(view=ui.err(f"Case `#{number}` not found."), ephemeral=True)
-        embeds = build_case_embeds(self.bot, ctx.guild, record, include_jump=True)
-        await ctx.respond(embeds=embeds)
+        await ctx.respond(view=build_case_view(self.bot, ctx.guild, record, include_jump=True))
 
     async def _send_case_list(
         self,

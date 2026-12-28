@@ -177,11 +177,23 @@ class Utility(commands.Cog):
         if av.is_animated():
             links.append(f"[GIF]({av.with_format('gif').with_size(1024).url})")
 
-        embed = discord.Embed(description=" · ".join(links), color=color)
-        embed.set_author(name=f"{target.display_name} (@{target.name})")
-        embed.set_image(url=av.with_size(1024).url)
-        embed.set_footer(text=f"ID {target.id}")
-        await ctx.respond(embed=embed)
+        gallery = [discord.MediaGalleryItem(av.with_size(1024).url)]
+        global_av = getattr(target, "avatar", None)
+        if global_av and global_av.url != av.url:
+            gallery.append(discord.MediaGalleryItem(global_av.with_size(1024).url))
+
+        view = discord.ui.DesignerView(
+            discord.ui.Container(
+                discord.ui.TextDisplay(
+                    f"### {emoji.get('user')} {target.display_name} (`@{target.name}`)\n"
+                    f"{' · '.join(links)}"
+                ),
+                discord.ui.MediaGallery(*gallery),
+                discord.ui.TextDisplay(f"-# ID {target.id}"),
+                color=color,
+            )
+        )
+        await ctx.respond(view=view)
 
     @bridge.bridge_command(
         aliases=["s"],
@@ -210,25 +222,38 @@ class Utility(commands.Cog):
             )
 
         item = bucket[index - 1]
-        embed = discord.Embed(
-            description=f"{emoji.get('snipe')} {item.content or '*no text*'}",
-            color=ui.ACCENT,
-            timestamp=datetime.fromtimestamp(item.deleted_at, tz=UTC),
-        )
-        embed.set_author(
-            name=f"{item.author_display} (@{item.author_name})",
-            icon_url=item.author_avatar,
-        )
+        img_exts = (".png", ".jpg", ".jpeg", ".gif", ".webp")
+        gallery = [
+            discord.MediaGalleryItem(url)
+            for name, url in item.attachments
+            if name.lower().endswith(img_exts)
+        ]
+        other_links = [
+            f"• [{name}]({url})"
+            for name, url in item.attachments
+            if not name.lower().endswith(img_exts)
+        ]
 
-        if item.attachments:
-            first_name, first_url = item.attachments[0]
-            if first_name.lower().endswith((".png", ".jpg", ".jpeg", ".gif", ".webp")):
-                embed.set_image(url=first_url)
-            links = "\n".join(f"• [{name}]({url})" for name, url in item.attachments)
-            embed.add_field(name="Attachments", value=links, inline=False)
+        body = item.content or "*no text*"
+        if other_links:
+            body += "\n\n" + "\n".join(other_links)
 
-        embed.set_footer(text=f"Snipe {index}/{len(bucket)} · Author ID {item.author_id}")
-        await ctx.respond(embed=embed)
+        c_items: list[discord.ui.ViewItem] = [
+            discord.ui.Section(
+                discord.ui.TextDisplay(
+                    f"### {emoji.get('snipe')} {item.author_display} (`@{item.author_name}`)\n"
+                    f"-# Deleted <t:{item.deleted_at}:R> · Snipe {index}/{len(bucket)}"
+                ),
+                accessory=discord.ui.Thumbnail(item.author_avatar),
+            ),
+            discord.ui.Separator(),
+            discord.ui.TextDisplay(body),
+        ]
+        if gallery:
+            c_items.append(discord.ui.MediaGallery(*gallery[:10]))
+        c_items.append(discord.ui.TextDisplay(f"-# Author ID {item.author_id}"))
+
+        await ctx.respond(view=discord.ui.DesignerView(discord.ui.Container(*c_items, color=ui.ACCENT)))
 
 
 def setup(bot):

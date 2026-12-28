@@ -1,5 +1,6 @@
+import json
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 DEFAULT_NAME_TEMPLATE = "{user}'s VC"
 
@@ -18,6 +19,8 @@ class TempVCRecord:
     channel_id: int
     guild_id: int
     owner_id: int
+    trusted: list[int] = field(default_factory=list)
+    blocked: list[int] = field(default_factory=list)
 
 
 class TempVCStore:
@@ -38,11 +41,20 @@ class TempVCStore:
             CREATE TABLE IF NOT EXISTS tempvc_channels (
                 channel_id INTEGER PRIMARY KEY,
                 guild_id   INTEGER NOT NULL,
-                owner_id   INTEGER NOT NULL
+                owner_id   INTEGER NOT NULL,
+                trusted    TEXT NOT NULL DEFAULT '[]',
+                blocked    TEXT NOT NULL DEFAULT '[]'
             );
             CREATE INDEX IF NOT EXISTS idx_tempvc_guild ON tempvc_channels (guild_id);
             """
         )
+        cols = {
+            r[1] for r in self.conn.execute("PRAGMA table_info(tempvc_channels)").fetchall()
+        }
+        if "trusted" not in cols:
+            self.conn.execute("ALTER TABLE tempvc_channels ADD COLUMN trusted TEXT NOT NULL DEFAULT '[]'")
+        if "blocked" not in cols:
+            self.conn.execute("ALTER TABLE tempvc_channels ADD COLUMN blocked TEXT NOT NULL DEFAULT '[]'")
         self.conn.commit()
 
     def get_config(self, guild_id: int | None) -> TempVCConfig:
@@ -105,7 +117,8 @@ class TempVCStore:
 
     def register_channel(self, channel_id: int, guild_id: int, owner_id: int) -> TempVCRecord:
         self.conn.execute(
-            "INSERT OR REPLACE INTO tempvc_channels (channel_id, guild_id, owner_id) VALUES (?, ?, ?)",
+            "INSERT OR REPLACE INTO tempvc_channels (channel_id, guild_id, owner_id, trusted, blocked) "
+            "VALUES (?, ?, ?, '[]', '[]')",
             (channel_id, guild_id, owner_id),
         )
         self.conn.commit()
@@ -115,15 +128,43 @@ class TempVCStore:
         if not channel_id:
             return None
         row = self.conn.execute(
-            "SELECT channel_id, guild_id, owner_id FROM tempvc_channels WHERE channel_id = ?",
+            "SELECT channel_id, guild_id, owner_id, trusted, blocked "
+            "FROM tempvc_channels WHERE channel_id = ?",
             (channel_id,),
         ).fetchone()
-        return TempVCRecord(*row) if row else None
+        if not row:
+            return None
+        return TempVCRecord(
+            channel_id=row[0],
+            guild_id=row[1],
+            owner_id=row[2],
+            trusted=json.loads(row[3] or "[]"),
+            blocked=json.loads(row[4] or "[]"),
+        )
 
     def set_owner(self, channel_id: int, owner_id: int) -> TempVCRecord | None:
         self.conn.execute(
             "UPDATE tempvc_channels SET owner_id = ? WHERE channel_id = ?",
             (owner_id, channel_id),
+        )
+        self.conn.commit()
+        return self.get_channel(channel_id)
+
+    def set_lists(
+        self,
+        channel_id: int,
+        *,
+        trusted: list[int] | None = None,
+        blocked: list[int] | None = None,
+    ) -> TempVCRecord | None:
+        rec = self.get_channel(channel_id)
+        if not rec:
+            return None
+        t = sorted(set(trusted))[:25] if trusted is not None else rec.trusted
+        b = sorted(set(blocked))[:25] if blocked is not None else rec.blocked
+        self.conn.execute(
+            "UPDATE tempvc_channels SET trusted = ?, blocked = ? WHERE channel_id = ?",
+            (json.dumps(t), json.dumps(b), channel_id),
         )
         self.conn.commit()
         return self.get_channel(channel_id)

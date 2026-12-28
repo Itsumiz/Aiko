@@ -199,12 +199,16 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(len(rem.get_due()), 1)
         self.assertTrue(rem.delete(r1.id, user_id=7))
 
-        # TempVC
+        # TempVC (including trusted/blocked lists)
         vc = TempVCStore(self.conn)
         vc.update_config(1, lobby_channel_id=500, default_limit=4)
         vc.register_channel(501, 1, 7)
         vc.set_owner(501, 9)
-        self.assertEqual(vc.get_channel(501).owner_id, 9)
+        vc.set_lists(501, trusted=[10, 11], blocked=[12])
+        rec_vc = vc.get_channel(501)
+        self.assertEqual(rec_vc.owner_id, 9)
+        self.assertEqual(rec_vc.trusted, [10, 11])
+        self.assertEqual(rec_vc.blocked, [12])
 
         # Sticky
         st = StickyStore(self.conn)

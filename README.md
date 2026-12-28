@@ -100,7 +100,7 @@ uv run start.py --check
 | `giveaways` | `/giveaway [list\|start\|end\|reroll]` | Timed giveaways using compound durations (`1d12h`), persistent live entry buttons, automatic winner rolls across restarts, and rerolls. |
 | `starboard` | `/starboard [setup\|threshold\|disable]` | Mirrors reacted messages to `#starboard` as CV2 cards with `MediaGallery` images, live star counts, and jump links. |
 | `reminders` | `/remind`, `/reminders` | User-installable timed DM reminders (`2h30m`, `3d`) with a paginated CV2 list and inline cancel buttons. |
-| `tempvc` | `/tempvc [setup\|panel]` | Join-to-Create temporary voice channels with a persistent CV2 control panel (Lock, Hide, Rename, Limit, Claim) and auto-cleanup when empty. |
+| `tempvc` | `/tempvc [setup\|panel\|rename\|limit\|lock\|unlock\|hide\|show\|permit\|block\|transfer\|claim]` | Join-to-Create temporary voice channels with a live CV2 control panel (Lock, Hide, Rename, Limit, `-1`/`+1`, Bitrate, Permit/Trust & Kick/Block user pickers, Transfer, Claim, Delete) and auto-cleanup when empty. |
 | `sticky` | `/sticky [list\|set\|toggle\|remove]` | Debounced CV2 channel notices that automatically re-pin to the bottom of active channels. |
 | `tags` | `/tag [name]\|list\|create\|edit\|delete\|info\|prefix` | Paginated CV2 tag browser with inline `Send` buttons, modal create/edit, per-server quick trigger prefix (e.g. `.rules`), and automatic reply forwarding. |
 | `roles` | `/role give\|remove\|toggle\|info`, `/selfrole setup\|panel` | Hierarchy-checked role commands and persistent multi-role self-assign dropdown panels. |

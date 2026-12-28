@@ -9,9 +9,11 @@ from modules.mod._views import (
     ACTION_STYLE,
     BanConfirmView,
     ModLogSetupView,
+    ProofAttachment,
     build_case_embeds,
     dispatch_case_log,
     extract_prefix_attachments,
+    notify_target_dm,
     refresh_case_log,
 )
 
@@ -48,13 +50,11 @@ class Moderation(commands.Cog):
         reason: str,
         *,
         duration: str | None = None,
-        preloaded_attachments: tuple[list[discord.File], list[tuple[str, bool, int]]] | None = None,
+        attachments: list[ProofAttachment] | None = None,
+        dm_sent: bool | None = None,
     ):
-        if preloaded_attachments is not None:
-            files, meta = preloaded_attachments
-        else:
-            msg = getattr(ctx, "message", None)
-            files, meta = await extract_prefix_attachments(msg)
+        if attachments is None:
+            attachments = await extract_prefix_attachments(getattr(ctx, "message", None))
 
         fallback_url = (
             ctx.message.attachments[0].url
@@ -71,7 +71,13 @@ class Moderation(commands.Cog):
             channel_id=ctx.channel.id if ctx.channel else None,
             proof_url=fallback_url,
         )
-        await dispatch_case_log(self.bot, ctx.guild, case, files=files, attachment_meta=meta)
+        await dispatch_case_log(
+            self.bot,
+            ctx.guild,
+            case,
+            attachments=attachments,
+            dm_sent=dm_sent,
+        )
         return case
 
     # --- Mod log setup ---
@@ -220,13 +226,23 @@ class Moderation(commands.Cog):
 
         async def _confirm(interaction: discord.Interaction) -> None:
             await interaction.response.defer()
+            dm_sent = await notify_target_dm(
+                member,
+                ctx.guild,
+                action="ban",
+                moderator=ctx.author,
+                reason=reason,
+                attachments=preloaded,
+                timeout_seconds=1.5,
+            )
             await member.ban(reason=f"{ctx.author}: {reason}")
             case = await self._record_case(
                 ctx,
                 "ban",
                 member.id,
                 reason,
-                preloaded_attachments=preloaded,
+                attachments=preloaded,
+                dm_sent=dm_sent,
             )
             await interaction.edit_original_response(
                 view=ui.ok(f"Banned {member.mention} (`Case #{case.case_id}`) · `{reason}`")
@@ -265,8 +281,29 @@ class Moderation(commands.Cog):
         elif user.id == ctx.bot.user.id:
             return await ctx.respond(view=ui.err("I can't ban myself."), ephemeral=True)
 
+        attachments = await extract_prefix_attachments(getattr(ctx, "message", None))
+        dm_sent: bool | None = None
+        if member is not None:
+            # Strict 1s timeout so emergency force-bans never stall
+            dm_sent = await notify_target_dm(
+                member,
+                ctx.guild,
+                action="ban",
+                moderator=ctx.author,
+                reason=reason,
+                attachments=attachments,
+                timeout_seconds=1.0,
+            )
+
         await ctx.guild.ban(user, reason=f"{ctx.author}: {reason}")
-        case = await self._record_case(ctx, "ban", user.id, reason)
+        case = await self._record_case(
+            ctx,
+            "ban",
+            user.id,
+            reason,
+            attachments=attachments,
+            dm_sent=dm_sent,
+        )
         await ctx.respond(view=ui.ok(f"Force-banned {user.mention} (`Case #{case.case_id}`) · `{reason}`"))
 
     @bridge.bridge_command(aliases=["ub"], description="Unban a user by ID or name.")
@@ -321,8 +358,25 @@ class Moderation(commands.Cog):
         if err := _check_target(ctx, member):
             return await ctx.respond(view=ui.err(err), ephemeral=True)
 
+        attachments = await extract_prefix_attachments(getattr(ctx, "message", None))
+        dm_sent = await notify_target_dm(
+            member,
+            ctx.guild,
+            action="kick",
+            moderator=ctx.author,
+            reason=reason,
+            attachments=attachments,
+            timeout_seconds=1.5,
+        )
         await member.kick(reason=f"{ctx.author}: {reason}")
-        case = await self._record_case(ctx, "kick", member.id, reason)
+        case = await self._record_case(
+            ctx,
+            "kick",
+            member.id,
+            reason,
+            attachments=attachments,
+            dm_sent=dm_sent,
+        )
         await ctx.respond(view=ui.ok(f"Kicked {member.mention} (`Case #{case.case_id}`) · `{reason}`"))
 
     @bridge.bridge_command(aliases=["mute", "to"], description="Timeout a member (default 5m, e.g. 10d20m4s).")
@@ -361,8 +415,27 @@ class Moderation(commands.Cog):
                 return await ctx.respond(view=ui.err(str(err)), ephemeral=True)
 
         pretty = format_duration(delta)
+        attachments = await extract_prefix_attachments(getattr(ctx, "message", None))
         await member.timeout_for(delta, reason=f"{ctx.author}: {reason}")
-        case = await self._record_case(ctx, "timeout", member.id, reason, duration=pretty)
+        dm_sent = await notify_target_dm(
+            member,
+            ctx.guild,
+            action="timeout",
+            moderator=ctx.author,
+            reason=reason,
+            duration=pretty,
+            attachments=attachments,
+            timeout_seconds=2.0,
+        )
+        case = await self._record_case(
+            ctx,
+            "timeout",
+            member.id,
+            reason,
+            duration=pretty,
+            attachments=attachments,
+            dm_sent=dm_sent,
+        )
         await ctx.respond(
             view=ui.ok(f"Timed out {member.mention} for `{pretty}` (`Case #{case.case_id}`) · `{reason}`")
         )
@@ -383,7 +456,15 @@ class Moderation(commands.Cog):
             return await ctx.respond(view=ui.err(err), ephemeral=True)
 
         await member.remove_timeout(reason=f"{ctx.author}: {reason}")
-        case = await self._record_case(ctx, "untimeout", member.id, reason)
+        dm_sent = await notify_target_dm(
+            member,
+            ctx.guild,
+            action="untimeout",
+            moderator=ctx.author,
+            reason=reason,
+            timeout_seconds=2.0,
+        )
+        case = await self._record_case(ctx, "untimeout", member.id, reason, dm_sent=dm_sent)
         await ctx.respond(view=ui.ok(f"Removed timeout from {member.mention} (`Case #{case.case_id}`)."))
 
     @bridge.bridge_command(aliases=["clear", "prune"], description="Bulk delete messages (1–100).")
@@ -401,7 +482,7 @@ class Moderation(commands.Cog):
             return await ctx.respond(view=ui.err("Amount must be between `1` and `100`."), ephemeral=True)
 
         is_slash = isinstance(ctx, bridge.BridgeApplicationContext)
-        preloaded = ([], [])
+        preloaded: list[ProofAttachment] = []
         if is_slash:
             await ctx.defer(ephemeral=True)
         else:
@@ -420,7 +501,7 @@ class Moderation(commands.Cog):
             "purge",
             member.id if member else None,
             f"Purged {len(deleted)} message(s) in #{ctx.channel.name}",
-            preloaded_attachments=preloaded,
+            attachments=preloaded,
         )
 
         if is_slash:
@@ -443,10 +524,27 @@ class Moderation(commands.Cog):
         if err := _check_target(ctx, member):
             return await ctx.respond(view=ui.err(err), ephemeral=True)
 
+        attachments = await extract_prefix_attachments(getattr(ctx, "message", None))
         store = get_mod_store(self.bot)
         rec = store.add_warning(ctx.guild.id, member.id, ctx.author.id, reason.strip())
         total = len(store.list_warnings(ctx.guild.id, member.id))
-        case = await self._record_case(ctx, "warn", member.id, rec.reason)
+        dm_sent = await notify_target_dm(
+            member,
+            ctx.guild,
+            action="warn",
+            moderator=ctx.author,
+            reason=rec.reason,
+            attachments=attachments,
+            timeout_seconds=2.0,
+        )
+        case = await self._record_case(
+            ctx,
+            "warn",
+            member.id,
+            rec.reason,
+            attachments=attachments,
+            dm_sent=dm_sent,
+        )
 
         await ctx.respond(
             view=ui.warn(

@@ -1,7 +1,9 @@
+import asyncio
 import io
 import random
 import string
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 import discord
@@ -20,8 +22,27 @@ ACTION_STYLE: dict[str, tuple[str, int]] = {
     "purge": ("🧹 Purge", ui.ACCENT),
 }
 
+_DM_VERB: dict[str, str] = {
+    "ban": "You have been **banned** from",
+    "kick": "You have been **kicked** from",
+    "timeout": "You have been **timed out** in",
+    "untimeout": "Your **timeout was removed** in",
+    "warn": "You have been **warned** in",
+}
+
 _IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp")
 _MAX_ATTACH_BYTES = 8 * 1024 * 1024
+
+
+@dataclass(slots=True)
+class ProofAttachment:
+    filename: str
+    data: bytes
+    is_image: bool
+    size: int
+
+    def to_file(self) -> discord.File:
+        return discord.File(io.BytesIO(self.data), filename=self.filename)
 
 
 def _is_image(att: discord.Attachment) -> bool:
@@ -32,14 +53,12 @@ def _is_image(att: discord.Attachment) -> bool:
 
 async def extract_prefix_attachments(
     message: discord.Message | None,
-) -> tuple[list[discord.File], list[tuple[str, bool, int]]]:
-    """Download attachments from a prefix command message so proof survives deletion."""
+) -> list[ProofAttachment]:
+    """Download attachments from a prefix command message so proof survives deletion and can be forwarded."""
     if not message or not message.attachments:
-        return [], []
+        return []
 
-    files: list[discord.File] = []
-    meta: list[tuple[str, bool, int]] = []
-
+    items: list[ProofAttachment] = []
     for idx, att in enumerate(message.attachments[:4]):
         if att.size > _MAX_ATTACH_BYTES:
             continue
@@ -48,10 +67,9 @@ async def extract_prefix_attachments(
         except discord.HTTPException:
             continue
         safe_name = f"proof_{idx}_{att.filename.replace(' ', '_')}"
-        files.append(discord.File(io.BytesIO(data), filename=safe_name))
-        meta.append((safe_name, _is_image(att), att.size))
+        items.append(ProofAttachment(safe_name, data, _is_image(att), att.size))
 
-    return files, meta
+    return items
 
 
 def _fmt_size(size: int) -> str:
@@ -62,13 +80,114 @@ def _fmt_size(size: int) -> str:
     return f"{size / (1024 * 1024):.1f} MB"
 
 
+def _build_proof_embed(
+    attachments: list[ProofAttachment],
+    *,
+    color: int,
+    footer: str,
+) -> discord.Embed:
+    proof = discord.Embed(title="📎 Attached Proof", color=color)
+    primary_img = next((a.filename for a in attachments if a.is_image), None)
+    if primary_img:
+        proof.set_image(url=f"attachment://{primary_img}")
+    extras = [
+        f"• `{a.filename}` ({_fmt_size(a.size)})"
+        for a in attachments
+        if a.filename != primary_img
+    ]
+    if extras:
+        proof.description = "\n".join(extras)
+    proof.set_footer(text=footer)
+    return proof
+
+
+def build_dm_embeds(
+    guild: discord.Guild,
+    *,
+    action: str,
+    moderator: discord.abc.User,
+    reason: str,
+    duration: str | None = None,
+    attachments: list[ProofAttachment] | None = None,
+) -> list[discord.Embed]:
+    """Build 1 or 2 embeds to notify a member about a moderation action."""
+    label, color = ACTION_STYLE.get(action, (f"✦ {action.title()}", ui.ACCENT))
+    verb = _DM_VERB.get(action, f"Moderation action (**{action}**) in")
+    now = datetime.now(UTC)
+    ts = int(now.timestamp())
+
+    embed = discord.Embed(
+        title=f"{label} · {guild.name}",
+        description=f"{verb} **{guild.name}**.",
+        color=color,
+        timestamp=now,
+    )
+    if guild.icon:
+        embed.set_thumbnail(url=guild.icon.url)
+    embed.set_author(
+        name=f"Moderator: {moderator.display_name} (@{moderator.name})",
+        icon_url=moderator.display_avatar.url,
+    )
+    embed.add_field(name="Reason", value=reason, inline=False)
+    if duration:
+        embed.add_field(name="Duration", value=f"`{duration}`", inline=True)
+    embed.add_field(name="Date", value=f"<t:{ts}:F>", inline=True)
+    embed.set_footer(text=f"{guild.name} · Moderation Notice")
+
+    embeds = [embed]
+    if attachments:
+        embeds.append(
+            _build_proof_embed(
+                attachments,
+                color=color,
+                footer=f"{guild.name} · {len(attachments)} attachment(s)",
+            )
+        )
+    return embeds
+
+
+async def notify_target_dm(
+    target: discord.abc.User,
+    guild: discord.Guild,
+    *,
+    action: str,
+    moderator: discord.abc.User,
+    reason: str,
+    duration: str | None = None,
+    attachments: list[ProofAttachment] | None = None,
+    timeout_seconds: float = 1.5,
+) -> bool:
+    """Best-effort DM notification with a strict timeout so emergency bans stay fast."""
+    if getattr(target, "bot", False):
+        return False
+
+    embeds = build_dm_embeds(
+        guild,
+        action=action,
+        moderator=moderator,
+        reason=reason,
+        duration=duration,
+        attachments=attachments,
+    )
+    files = [a.to_file() for a in attachments] if attachments else []
+    try:
+        await asyncio.wait_for(
+            target.send(embeds=embeds, files=files),
+            timeout=timeout_seconds,
+        )
+        return True
+    except (TimeoutError, discord.HTTPException):
+        return False
+
+
 def build_case_embeds(
     bot,
     guild: discord.Guild,
     case: ModCase,
     *,
     include_jump: bool = False,
-    attachment_meta: list[tuple[str, bool, int]] | None = None,
+    attachments: list[ProofAttachment] | None = None,
+    dm_sent: bool | None = None,
 ) -> list[discord.Embed]:
     """Build 1 or 2 rich Discord embeds (Case + Profiles, plus Proof embed if attached)."""
     label, color = ACTION_STYLE.get(case.action, (f"✦ {case.action.title()}", ui.ACCENT))
@@ -86,7 +205,6 @@ def build_case_embeds(
         timestamp=datetime.fromtimestamp(case.created_at, tz=UTC),
     )
 
-    # Moderator profile (who is in charge)
     if mod:
         embed.set_author(
             name=f"Moderator: {mod.display_name} (@{mod.name})",
@@ -97,7 +215,6 @@ def build_case_embeds(
         embed.set_author(name=f"Moderator ID: {case.mod_id}")
         mod_val = f"<@{case.mod_id}>\nID: `{case.mod_id}`"
 
-    # Target profile + avatar thumbnail
     if target:
         embed.set_thumbnail(url=target.display_avatar.url)
         created = discord.utils.format_dt(target.created_at, style="d")
@@ -115,6 +232,8 @@ def build_case_embeds(
         date_lines.append(f"Duration: `{case.duration}`")
     if case.channel_id:
         date_lines.append(f"Channel: <#{case.channel_id}>")
+    if dm_sent is not None:
+        date_lines.append(f"DM Notice: `{'Sent' if dm_sent else 'Closed / Timed out'}`")
     embed.add_field(name="Details", value="\n".join(date_lines), inline=False)
 
     embed.add_field(name="Reason", value=case.reason, inline=False)
@@ -130,21 +249,14 @@ def build_case_embeds(
 
     embeds = [embed]
 
-    # Second embed: proof / attachments from prefix command (or saved proof URL)
-    if attachment_meta:
-        proof = discord.Embed(title="📎 Attached Proof", color=color)
-        primary_img = next((name for name, is_img, _ in attachment_meta if is_img), None)
-        if primary_img:
-            proof.set_image(url=f"attachment://{primary_img}")
-        extras = [
-            f"• `{name}` ({_fmt_size(size)})"
-            for name, _, size in attachment_meta
-            if name != primary_img
-        ]
-        if extras:
-            proof.description = "\n".join(extras)
-        proof.set_footer(text=f"Case #{case.case_id} · {len(attachment_meta)} attachment(s)")
-        embeds.append(proof)
+    if attachments:
+        embeds.append(
+            _build_proof_embed(
+                attachments,
+                color=color,
+                footer=f"Case #{case.case_id} · {len(attachments)} attachment(s)",
+            )
+        )
     elif case.proof_url:
         proof = discord.Embed(title="📎 Attached Proof", color=color)
         if case.proof_url.split("?")[0].lower().endswith(_IMAGE_EXTS):
@@ -162,8 +274,8 @@ async def dispatch_case_log(
     guild: discord.Guild,
     case: ModCase,
     *,
-    files: list[discord.File] | None = None,
-    attachment_meta: list[tuple[str, bool, int]] | None = None,
+    attachments: list[ProofAttachment] | None = None,
+    dm_sent: bool | None = None,
 ) -> None:
     """Post 1 or 2 rich embeds to dedicated /modlog channel (or fallback to /logs)."""
     store = get_mod_store(bot)
@@ -181,9 +293,10 @@ async def dispatch_case_log(
     if not isinstance(channel, discord.TextChannel):
         return
 
-    embeds = build_case_embeds(bot, guild, case, attachment_meta=attachment_meta)
+    embeds = build_case_embeds(bot, guild, case, attachments=attachments, dm_sent=dm_sent)
+    files = [a.to_file() for a in attachments] if attachments else []
     try:
-        msg = await channel.send(embeds=embeds, files=files or [])
+        msg = await channel.send(embeds=embeds, files=files)
         saved_url = msg.attachments[0].url if msg.attachments else case.proof_url
         store.set_case_log_message(guild.id, case.case_id, channel.id, msg.id, proof_url=saved_url)
     except discord.HTTPException:

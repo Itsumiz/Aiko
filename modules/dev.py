@@ -1,0 +1,158 @@
+import discord
+from discord.ext import bridge, commands
+
+from core import ui
+
+
+async def _all_modules(ctx: discord.AutocompleteContext) -> list[str]:
+    q = (ctx.value or "").lower()
+    items = ["all", *ctx.bot.loader.discover()]
+    return [m for m in items if q in m.lower()][:25]
+
+
+async def _loaded_modules(ctx: discord.AutocompleteContext) -> list[str]:
+    q = (ctx.value or "").lower()
+    return [m for m in ctx.bot.loader.loaded if q in m.lower()][:25]
+
+
+async def _unloaded_modules(ctx: discord.AutocompleteContext) -> list[str]:
+    q = (ctx.value or "").lower()
+    return [m for m in ctx.bot.loader.unloaded if q in m.lower()][:25]
+
+
+class ModulesView(ui.PersistentView):
+    def build(self) -> None:
+        active = set(self.bot.loader.loaded)
+        discovered = self.bot.loader.discover()
+        lines = [
+            f"{'🟢' if name in active else '⚪'} `{name.replace('.', '/')}.py`"
+            for name in discovered
+        ]
+        status = self.state.get("status")
+
+        reload_btn = discord.ui.Button(
+            label="Reload All",
+            style=discord.ButtonStyle.primary,
+            custom_id="aiko:dev:reload_all",
+        )
+        sync_btn = discord.ui.Button(
+            label="Sync",
+            style=discord.ButtonStyle.secondary,
+            custom_id="aiko:dev:sync",
+        )
+        refresh_btn = discord.ui.Button(
+            label="Refresh",
+            style=discord.ButtonStyle.secondary,
+            custom_id="aiko:dev:refresh",
+        )
+        reload_btn.callback = self._on_reload_all
+        sync_btn.callback = self._on_sync
+        refresh_btn.callback = self._on_refresh
+
+        items: list[discord.ui.ViewItem] = [
+            discord.ui.TextDisplay(f"### ✦ Modules ({len(active)}/{len(discovered)})"),
+            discord.ui.Separator(),
+            discord.ui.TextDisplay("\n".join(lines) or "*none found*"),
+            discord.ui.Separator(),
+            discord.ui.ActionRow(reload_btn, sync_btn, refresh_btn),
+        ]
+        if status:
+            items.append(discord.ui.TextDisplay(f"-# {status}"))
+
+        self.add_item(discord.ui.Container(*items, color=ui.ACCENT))
+
+    async def _check_owner(self, interaction: discord.Interaction) -> bool:
+        if await self.bot.is_owner(interaction.user):
+            return True
+        await interaction.response.send_message(view=ui.err("Owner only."), ephemeral=True)
+        return False
+
+    async def _on_reload_all(self, interaction: discord.Interaction) -> None:
+        if not await self._check_owner(interaction):
+            return
+        ok, bad = self.bot.loader.reload_all()
+        note = f"reloaded {len(ok)}" + (f" · {len(bad)} failed" if bad else "")
+        await self.renew(interaction, status=note)
+
+    async def _on_sync(self, interaction: discord.Interaction) -> None:
+        if not await self._check_owner(interaction):
+            return
+        await interaction.response.defer()
+        await self.bot.sync_commands()
+        await self.renew(interaction, status="commands synced")
+
+    async def _on_refresh(self, interaction: discord.Interaction) -> None:
+        if not await self._check_owner(interaction):
+            return
+        await self.renew(interaction, status=None)
+
+
+class Dev(commands.Cog):
+    def __init__(self, bot):
+        self.bot = bot
+
+    @bridge.bridge_group(
+        name="module",
+        description="Hot-reload and manage bot modules.",
+        invoke_without_command=True,
+    )
+    @bridge.map_to("list", description="List all modules.")
+    @commands.is_owner()
+    async def module(self, ctx: bridge.BridgeContext):
+        await ctx.respond(view=ModulesView(self.bot), ephemeral=True)
+
+    @module.command(description="Load a module.")
+    @bridge.bridge_option("name", str, description="Module name", autocomplete=_unloaded_modules)
+    @commands.is_owner()
+    async def load(self, ctx: bridge.BridgeContext, name: str):
+        try:
+            self.bot.loader.load(name)
+        except Exception as err:
+            return await ctx.respond(view=ui.err(f"`{name}` — `{err}`"), ephemeral=True)
+        await ctx.respond(view=ui.ok(f"Loaded `{name}`"), ephemeral=True)
+
+    @module.command(description="Unload a module.")
+    @bridge.bridge_option("name", str, description="Module name", autocomplete=_loaded_modules)
+    @commands.is_owner()
+    async def unload(self, ctx: bridge.BridgeContext, name: str):
+        if name == "dev":
+            return await ctx.respond(
+                view=ui.warn("Can't unload `dev` — use `/module reload dev`."),
+                ephemeral=True,
+            )
+        try:
+            self.bot.loader.unload(name)
+        except Exception as err:
+            return await ctx.respond(view=ui.err(f"`{name}` — `{err}`"), ephemeral=True)
+        await ctx.respond(view=ui.ok(f"Unloaded `{name}`"), ephemeral=True)
+
+    @module.command(description="Reload a module (or 'all').")
+    @bridge.bridge_option("name", str, description="Module name or 'all'", autocomplete=_all_modules)
+    @commands.is_owner()
+    async def reload(self, ctx: bridge.BridgeContext, name: str):
+        if name.lower() == "all":
+            ok, bad = self.bot.loader.reload_all()
+            if bad:
+                lines = "\n".join(f"✗ `{k}` — `{v}`" for k, v in bad.items())
+                return await ctx.respond(
+                    view=ui.card(f"Reloaded {len(ok)} · {len(bad)} failed", lines, color=ui.YELLOW),
+                    ephemeral=True,
+                )
+            return await ctx.respond(view=ui.ok(f"Reloaded `{len(ok)}` module(s)"), ephemeral=True)
+
+        try:
+            self.bot.loader.reload(name)
+        except Exception as err:
+            return await ctx.respond(view=ui.err(f"`{name}` — `{err}`"), ephemeral=True)
+        await ctx.respond(view=ui.ok(f"Reloaded `{name}`"), ephemeral=True)
+
+    @module.command(description="Sync slash commands with Discord.")
+    @commands.is_owner()
+    async def sync(self, ctx: bridge.BridgeContext):
+        await ctx.defer(ephemeral=True)
+        await self.bot.sync_commands()
+        await ctx.respond(view=ui.ok("Commands synced"), ephemeral=True)
+
+
+def setup(bot):
+    bot.add_cog(Dev(bot))

@@ -4,6 +4,6 @@ version = "0.1.0"
 description = "A modular Discord bot built with Pycord."
 requires-python = ">=3.12"
 dependencies = [
-    "py-cord>=2.6.1",
+    "py-cord>=2.8.0",
     "python-dotenv>=1.0.1",
 ]

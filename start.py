@@ -1,5 +1,21 @@
 import logging
+import site
 import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+_LOCAL_SITE = (
+    ROOT / ".local" / "lib" / f"python{sys.version_info.major}.{sys.version_info.minor}" / "site-packages"
+)
+if _LOCAL_SITE.is_dir():
+    site.addsitedir(str(_LOCAL_SITE))
+
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
 
 logging.getLogger("discord.utils").setLevel(logging.ERROR)
 

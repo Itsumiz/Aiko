@@ -5,6 +5,8 @@ from discord.ext import bridge, commands
 
 from core import ui
 
+COMMANDS_PER_PAGE = 5
+
 FOLDER_EMOJIS: dict[str, str] = {
     "help": "📖",
     "info": "⚡",
@@ -44,8 +46,17 @@ class CategoryMeta:
     commands: list[commands.Command]
 
 
+@dataclass(slots=True)
+class HelpPage:
+    kind: str  # "overview" | "category"
+    key: str
+    category: CategoryMeta | None = None
+    chunk: list[commands.Command] | None = None
+    sub_index: int = 1
+    sub_total: int = 1
+
+
 def _folder_for_command(cmd: commands.Command) -> tuple[str, str, str, str]:
-    """Return (key, label, emoji, module_file) for a command's owning cog/folder."""
     cog = cmd.cog
     mod = cog.__class__.__module__ if cog else "core"
     parts = mod.split(".")
@@ -80,8 +91,52 @@ def _collect_categories(bot) -> dict[str, CategoryMeta]:
     return dict(sorted(cats.items()))
 
 
+def _mapped_subcommand(group: commands.Group) -> tuple[str | None, str | None]:
+    meta = getattr(group.callback, "__custom_map_to__", None)
+    if isinstance(meta, dict):
+        return meta.get("name"), meta.get("description")
+    return None, None
+
+
+def _build_pages(cats: dict[str, CategoryMeta]) -> tuple[list[HelpPage], dict[str, int]]:
+    """Build flat paginated book: [Overview, Cat1 p1, Cat1 p2, Cat2 p1, ...]."""
+    pages: list[HelpPage] = [HelpPage(kind="overview", key="overview")]
+    cat_start: dict[str, int] = {"overview": 0}
+
+    for cat in cats.values():
+        cat_start[cat.key] = len(pages)
+        # Split commands into compact chunks (groups count heavier so pages stay neat)
+        chunks: list[list[commands.Command]] = []
+        current: list[commands.Command] = []
+        weight = 0
+        for cmd in cat.commands:
+            cmd_weight = 3 if isinstance(cmd, commands.Group) else 1
+            if current and weight + cmd_weight > COMMANDS_PER_PAGE:
+                chunks.append(current)
+                current = []
+                weight = 0
+            current.append(cmd)
+            weight += cmd_weight
+        if current:
+            chunks.append(current)
+
+        total_sub = max(len(chunks), 1)
+        for idx, chunk in enumerate(chunks, start=1):
+            pages.append(
+                HelpPage(
+                    kind="category",
+                    key=cat.key,
+                    category=cat,
+                    chunk=chunk,
+                    sub_index=idx,
+                    sub_total=total_sub,
+                )
+            )
+
+    return pages, cat_start
+
+
 def _extract_permissions(cmd: commands.Command) -> list[str]:
-    """Inspect decorators/checks on a command into clean permission tags."""
     tags: list[str] = []
 
     def add(tag: str) -> None:
@@ -106,13 +161,11 @@ def _extract_permissions(cmd: commands.Command) -> list[str]:
         elif "is_nsfw" in qname:
             add("NSFW")
         elif "bot_has_permissions" in qname:
-            perms = freevars.get("perms", {})
-            for p, enabled in perms.items():
+            for p, enabled in freevars.get("perms", {}).items():
                 if enabled:
                     add(f"Bot: {PERM_LABELS.get(p, p.replace('_', ' ').title())}")
         elif "has_permissions" in qname:
-            perms = freevars.get("perms", {})
-            for p, enabled in perms.items():
+            for p, enabled in freevars.get("perms", {}).items():
                 if enabled:
                     add(PERM_LABELS.get(p, p.replace("_", " ").title()))
         elif "has_role" in qname or "has_any_role" in qname:
@@ -121,36 +174,39 @@ def _extract_permissions(cmd: commands.Command) -> list[str]:
     return tags
 
 
-def _perm_badges(cmd: commands.Command, *, include_scope: bool = False) -> str:
+def _perm_text(cmd: commands.Command, *, include_scope: bool = False) -> str:
     tags = _extract_permissions(cmd)
     if not include_scope:
         tags = [t for t in tags if t != "Server Only"]
-    return " ".join(f"`{t}`" for t in tags)
-
-
-def _mapped_subcommand(group: commands.Group) -> tuple[str | None, str | None]:
-    meta = getattr(group.callback, "__custom_map_to__", None)
-    if isinstance(meta, dict):
-        return meta.get("name"), meta.get("description")
-    return None, None
+    return " · ".join(tags)
 
 
 def _is_hybrid(bot, cmd: commands.Command) -> bool:
     root_name = cmd.root_parent.name if cmd.root_parent else cmd.name
     slash_names = {
-        c.name
-        for c in (*bot.pending_application_commands, *bot.application_commands)
+        c.name for c in (*bot.pending_application_commands, *bot.application_commands)
     }
     return root_name in slash_names
 
 
+def _clean_signature(cmd: commands.Command) -> str:
+    parts: list[str] = []
+    for name, param in cmd.clean_params.items():
+        if param.default is param.empty:
+            parts.append(f"<{name}>")
+        else:
+            parts.append(f"[{name}]")
+    return " ".join(parts)
+
+
 def _usage(cmd: commands.Command, prefix: str) -> str:
-    sig = f" {cmd.signature}" if cmd.signature else ""
+    sig = _clean_signature(cmd)
+    sig_str = f" {sig}" if sig else ""
     if prefix == "/" and isinstance(cmd, commands.Group):
         mapped, _ = _mapped_subcommand(cmd)
         if mapped:
-            return f"/{cmd.qualified_name} {mapped}{sig}"
-    return f"{prefix}{cmd.qualified_name}{sig}"
+            return f"/{cmd.qualified_name} {mapped}{sig_str}"
+    return f"{prefix}{cmd.qualified_name}{sig_str}"
 
 
 def _active_prefix(ctx: bridge.BridgeContext) -> str:
@@ -160,7 +216,6 @@ def _active_prefix(ctx: bridge.BridgeContext) -> str:
 
 
 def _resolve_query(bot, query: str) -> tuple[str, CategoryMeta | commands.Command] | None:
-    """Resolve a category key, command/alias, subcommand/alias, or mapped slash subcommand."""
     cleaned = query.strip().lstrip("/").lower()
     if not cleaned:
         return None
@@ -172,12 +227,10 @@ def _resolve_query(bot, query: str) -> tuple[str, CategoryMeta | commands.Comman
         if cleaned == cat.label.lower():
             return ("category", cat)
 
-    # Exact or alias lookup via commands.Bot.get_command (handles groups + aliases!)
     cmd = bot.get_command(cleaned)
     if cmd and not cmd.hidden:
         return ("command", cmd)
 
-    # Support mapped slash subcommand lookup like "prefix list" or "ticket setup"
     parts = cleaned.split()
     if len(parts) == 2:
         parent = bot.get_command(parts[0])
@@ -191,10 +244,7 @@ def _resolve_query(bot, query: str) -> tuple[str, CategoryMeta | commands.Comman
 
 async def _autocomplete_help(ctx: discord.AutocompleteContext) -> list[str]:
     q = (ctx.value or "").lower()
-    choices: list[str] = []
-
-    for key in _collect_categories(ctx.bot):
-        choices.append(key)
+    choices: list[str] = list(_collect_categories(ctx.bot))
 
     for cmd in sorted(ctx.bot.commands, key=lambda c: c.name):
         if cmd.hidden:
@@ -214,38 +264,62 @@ async def _autocomplete_help(ctx: discord.AutocompleteContext) -> list[str]:
 
 
 class HelpView(ui.PersistentView):
-    """Interactive Components V2 help browser (overview, categories, command details)."""
+    """Clean, paginated Components V2 help browser."""
 
     def build(self) -> None:
         guild_id = self.state.get("guild_id")
         prefix = self.state.get("prefix") or self.bot.db.get_prefixes(guild_id)[0]
-        page = self.state.get("page") or "overview"
         target = self.state.get("target")
 
         cats = _collect_categories(self.bot)
+        pages, cat_start = _build_pages(cats)
+        total_pages = len(pages)
+
+        idx = int(self.state.get("page_index") or 0)
+        idx = max(0, min(idx, total_pages - 1))
+        current_page = pages[idx]
+
         prefixes = self.bot.db.get_prefixes(guild_id)
         prefix_list = " ".join(f"`{p}`" for p in [*prefixes, "/"])
 
-        if page == "command" and target:
-            cmd = self.bot.get_command(target)
-            if cmd:
-                body = self._render_command(cmd, prefix)
-            else:
-                page = "overview"
-                body = self._render_overview(cats, prefix, prefix_list)
-        elif page in cats:
-            body = self._render_category(cats[page], prefix, prefix_list)
-        else:
-            page = "overview"
-            body = self._render_overview(cats, prefix, prefix_list)
+        items: list[discord.ui.ViewItem] = []
 
+        # --- Content section ---
+        if target and (cmd := self.bot.get_command(target)):
+            active_key = _folder_for_command(cmd)[0]
+            items.append(discord.ui.TextDisplay(self._render_command(cmd, prefix)))
+        elif current_page.kind == "overview":
+            active_key = "overview"
+            header_text = (
+                f"### ✦ Aiko\n"
+                f"Browse {len(cats)} modules with the menu or arrows below."
+            )
+            avatar_url = self.bot.user.display_avatar.url if self.bot.user else None
+            if avatar_url:
+                items.append(
+                    discord.ui.Section(
+                        discord.ui.TextDisplay(header_text),
+                        accessory=discord.ui.Thumbnail(avatar_url),
+                    )
+                )
+            else:
+                items.append(discord.ui.TextDisplay(header_text))
+            items.append(discord.ui.Separator())
+            items.append(discord.ui.TextDisplay(self._render_overview_list(cats, prefix, prefix_list)))
+        else:
+            active_key = current_page.key
+            items.append(
+                discord.ui.TextDisplay(self._render_category_page(current_page, prefix, prefix_list))
+            )
+
+        # --- Category dropdown ---
         options = [
             discord.SelectOption(
                 label="Overview",
                 value="overview",
                 emoji="✨",
-                description="All modules & commands",
-                default=(page == "overview"),
+                description="All modules",
+                default=(active_key == "overview" and not target),
             )
         ]
         for cat in cats.values():
@@ -261,76 +335,112 @@ class HelpView(ui.PersistentView):
                     value=cat.key,
                     emoji=cat.emoji,
                     description=f"{total} command{'s' if total != 1 else ''}",
-                    default=(page == cat.key),
+                    default=(active_key == cat.key and not target),
                 )
             )
 
         select = discord.ui.Select(
-            placeholder="Browse category...",
+            placeholder="Jump to category...",
             options=options[:25],
             custom_id="aiko:help:category",
         )
         select.callback = self._on_select
 
+        # --- Pagination & controls row ---
+        prev_btn = discord.ui.Button(
+            label="◀",
+            style=discord.ButtonStyle.secondary,
+            custom_id="aiko:help:prev",
+            disabled=(bool(target) or idx <= 0),
+        )
+        page_btn = discord.ui.Button(
+            label="Detail" if target else f"{idx + 1} / {total_pages}",
+            style=discord.ButtonStyle.secondary,
+            custom_id="aiko:help:indicator",
+            disabled=True,
+        )
+        next_btn = discord.ui.Button(
+            label="▶",
+            style=discord.ButtonStyle.secondary,
+            custom_id="aiko:help:next",
+            disabled=(bool(target) or idx >= total_pages - 1),
+        )
         home_btn = discord.ui.Button(
-            label="Overview",
+            label="Home",
             style=discord.ButtonStyle.secondary,
             custom_id="aiko:help:home",
-            disabled=(page == "overview"),
+            disabled=(idx == 0 and not target),
         )
+        close_btn = discord.ui.Button(
+            label="✕",
+            style=discord.ButtonStyle.danger,
+            custom_id="aiko:help:close",
+        )
+
+        prev_btn.callback = self._on_prev
+        next_btn.callback = self._on_next
         home_btn.callback = self._on_home
+        close_btn.callback = self._on_close
 
-        self.add_item(
-            discord.ui.Container(
-                discord.ui.TextDisplay(body),
-                discord.ui.ActionRow(select),
-                discord.ui.ActionRow(home_btn),
-                color=ui.ACCENT,
-            )
-        )
+        items.append(discord.ui.Separator())
+        items.append(discord.ui.ActionRow(select))
+        items.append(discord.ui.ActionRow(prev_btn, page_btn, next_btn, home_btn, close_btn))
 
-    def _render_overview(
+        self.add_item(discord.ui.Container(*items, color=ui.ACCENT))
+
+    def _render_overview_list(
         self,
         cats: dict[str, CategoryMeta],
         prefix: str,
         prefix_list: str,
     ) -> str:
-        lines = ["### ✦ Aiko Help"]
+        lines: list[str] = []
         for cat in cats.values():
-            names = []
-            for cmd in cat.commands:
-                tag = f"📁 `{cmd.name}`" if isinstance(cmd, commands.Group) else f"`{cmd.name}`"
-                names.append(tag)
-            lines.append(f"{cat.emoji} **{cat.label}** · {' '.join(names)}")
+            groups = [c for c in cat.commands if isinstance(c, commands.Group)]
+            singles = [c for c in cat.commands if not isinstance(c, commands.Group)]
+            parts: list[str] = []
+            if groups:
+                sub_total = sum(
+                    len(g.commands) + (1 if _mapped_subcommand(g)[0] else 0) for g in groups
+                )
+                parts.append(f"{len(groups)} group{'s' if len(groups) != 1 else ''} ({sub_total})")
+            if singles:
+                parts.append(f"{len(singles)} cmd{'s' if len(singles) != 1 else ''}")
+            summary = " · ".join(parts)
+            lines.append(f"{cat.emoji} {cat.label} — `{summary}`")
 
-        lines.append(
-            f"-# Active: `{prefix}`  ·  All: {prefix_list}  ·  `{prefix}help <command>` for details"
-        )
+        lines.append(f"\n-# Prefix `{prefix}`  ·  All {prefix_list}  ·  `{prefix}help <cmd>`")
         return "\n".join(lines)
 
-    def _render_category(
+    def _render_category_page(
         self,
-        cat: CategoryMeta,
+        page: HelpPage,
         prefix: str,
         prefix_list: str,
     ) -> str:
-        lines = [f"### {cat.emoji} {cat.label}  `{cat.module_path}`"]
+        assert page.category is not None
+        cat = page.category
+        sub_tag = f"  ({page.sub_index}/{page.sub_total})" if page.sub_total > 1 else ""
+        lines = [
+            f"### {cat.emoji} {cat.label}{sub_tag}",
+            f"-# {cat.module_path}",
+            "",
+        ]
 
-        for cmd in cat.commands:
+        for cmd in page.chunk or []:
             desc = cmd.description or cmd.help or "No description."
-            perms = _perm_badges(cmd)
-            perm_str = f" {perms}" if perms else ""
-            alias_str = (
-                f" *(aliases: {', '.join(f'`{a}`' for a in cmd.aliases)})*"
-                if (cmd.aliases and prefix != "/")
-                else ""
-            )
+            perms = _perm_text(cmd)
+            meta_parts: list[str] = []
+            if isinstance(cmd, commands.Group):
+                meta_parts.append("group")
+            if cmd.aliases and prefix != "/":
+                meta_parts.append(", ".join(cmd.aliases))
+            if perms:
+                meta_parts.append(perms)
+            meta = f"  ·  *{ ' · '.join(meta_parts) }*" if meta_parts else ""
 
             if isinstance(cmd, commands.Group):
-                lines.append(
-                    f"📁 **`{prefix}{cmd.name}`** *(group)*{alias_str}{perm_str}\n"
-                    f"-# {desc}"
-                )
+                lines.append(f"📁 `{prefix}{cmd.name}`{meta}")
                 mapped, mapped_desc = _mapped_subcommand(cmd)
                 subs = [s for s in sorted(cmd.commands, key=lambda s: s.name) if not s.hidden]
 
@@ -340,98 +450,144 @@ class HelpView(ui.PersistentView):
                     entries.append((f"`{base_usage}`", mapped_desc or desc))
 
                 for sub in subs:
-                    sub_sig = f" {sub.signature}" if sub.signature else ""
-                    sub_perms = _perm_badges(sub)
+                    sub_sig = _clean_signature(sub)
+                    sub_sig_str = f" {sub_sig}" if sub_sig else ""
                     sub_aliases = (
-                        f" ({', '.join(f'`{a}`' for a in sub.aliases)})"
-                        if (sub.aliases and prefix != "/")
-                        else ""
+                        f" ({', '.join(sub.aliases)})" if (sub.aliases and prefix != "/") else ""
                     )
                     sub_desc = sub.description or sub.help or ""
-                    extra = f" {sub_perms}" if sub_perms else ""
-                    entries.append(
-                        (f"`{prefix}{sub.qualified_name}{sub_sig}`{sub_aliases}{extra}", sub_desc)
-                    )
+                    entries.append((f"`{prefix}{sub.qualified_name}{sub_sig_str}`{sub_aliases}", sub_desc))
 
-                for idx, (head, sub_desc) in enumerate(entries):
-                    branch = "└─" if idx == len(entries) - 1 else "├─"
+                for i, (head, sub_desc) in enumerate(entries):
+                    branch = "└─" if i == len(entries) - 1 else "├─"
                     tail = f" — {sub_desc}" if sub_desc else ""
                     lines.append(f"{branch} {head}{tail}")
+                lines.append("")
             else:
-                sig = f" {cmd.signature}" if cmd.signature else ""
-                lines.append(
-                    f"◆ **`{prefix}{cmd.name}{sig}`**{alias_str}{perm_str} — {desc}"
-                )
+                sig = _clean_signature(cmd)
+                sig_str = f" {sig}" if sig else ""
+                lines.append(f"`{prefix}{cmd.name}{sig_str}`{meta}\n-# {desc}")
 
-        lines.append(f"-# Prefixes: {prefix_list}  ·  `{prefix}help <command>` for full info")
-        return "\n".join(lines)
+        lines.append(f"\n-# Prefix `{prefix}`  ·  All {prefix_list}  ·  `{prefix}help <cmd>`")
+        return "\n".join(lines).strip()
 
     def _render_command(self, cmd: commands.Command, prefix: str) -> str:
         _, label, emoji, file_path = _folder_for_command(cmd)
         desc = cmd.description or cmd.help or "No description."
-        perms = _perm_badges(cmd, include_scope=True) or "*Everyone*"
+        perms = _perm_text(cmd, include_scope=True) or "Everyone"
         mode = "Hybrid (Slash + Prefix)" if _is_hybrid(self.bot, cmd) else "Prefix Only"
 
         if isinstance(cmd, commands.Group):
             sub_count = len([s for s in cmd.commands if not s.hidden])
-            kind = f"📁 Group ({sub_count} subcommands)"
+            kind = f"Group ({sub_count} subcommands)"
         elif cmd.parent:
-            kind = f"↳ Subcommand of `{cmd.parent.qualified_name}`"
+            kind = f"Subcommand of {cmd.parent.qualified_name}"
         else:
-            kind = "◆ Standalone Command"
+            kind = "Command"
 
         usage_str = f"`{_usage(cmd, prefix)}`"
         if prefix != "/" and isinstance(cmd, commands.Group):
             mapped, _ = _mapped_subcommand(cmd)
             if mapped:
-                usage_str += f"  *(slash: `/{cmd.qualified_name} {mapped}`)*"
+                usage_str += f"  (slash: `/{cmd.qualified_name} {mapped}`)"
 
-        aliases = ", ".join(f"`{a}`" for a in cmd.aliases) if cmd.aliases else "*none*"
+        aliases = ", ".join(f"`{a}`" for a in cmd.aliases) if cmd.aliases else "none"
 
         lines = [
-            f"### {emoji} {prefix}{cmd.qualified_name}",
+            f"### {emoji} `{prefix}{cmd.qualified_name}`",
             desc,
-            f"**Type** {kind}  ·  **Mode** `{mode}`",
-            f"**Module** {emoji} {label} (`{file_path}`)",
-            f"**Usage** {usage_str}",
-            f"**Aliases** {aliases}",
-            f"**Permissions** {perms}",
+            "",
+            f"Type: `{kind}`  ·  Mode: `{mode}`",
+            f"Module: {emoji} {label} (`{file_path}`)",
+            f"Usage: {usage_str}",
+            f"Aliases: {aliases}",
+            f"Permissions: `{perms}`",
         ]
 
         if isinstance(cmd, commands.Group):
             subs = [s for s in sorted(cmd.commands, key=lambda s: s.name) if not s.hidden]
             if subs:
-                lines.append("**Subcommands**")
-                for idx, sub in enumerate(subs):
-                    branch = "└─" if idx == len(subs) - 1 else "├─"
-                    sub_sig = f" {sub.signature}" if sub.signature else ""
+                lines.append("")
+                for i, sub in enumerate(subs):
+                    branch = "└─" if i == len(subs) - 1 else "├─"
+                    sub_sig = _clean_signature(sub)
+                    sub_sig_str = f" {sub_sig}" if sub_sig else ""
                     sub_desc = sub.description or sub.help or ""
-                    lines.append(f"{branch} `{prefix}{sub.qualified_name}{sub_sig}` — {sub_desc}")
+                    lines.append(f"{branch} `{prefix}{sub.qualified_name}{sub_sig_str}` — {sub_desc}")
 
         return "\n".join(lines)
 
-    def _current_prefix(self, interaction: discord.Interaction) -> str:
-        return self.state.get("prefix") or self.bot.db.get_prefixes(interaction.guild_id)[0]
+    def _ctx_state(self, interaction: discord.Interaction) -> tuple[int | None, str, int]:
+        guild_id = interaction.guild_id
+        prefix = self.state.get("prefix") or self.bot.db.get_prefixes(guild_id)[0]
+        idx = int(self.state.get("page_index") or 0)
+        return guild_id, prefix, idx
 
     async def _on_select(self, interaction: discord.Interaction) -> None:
+        guild_id, prefix, _ = self._ctx_state(interaction)
         values = interaction.data.get("values", []) if interaction.data else []
         chosen = values[0] if values else "overview"
+        _, cat_start = _build_pages(_collect_categories(self.bot))
         await self.renew(
             interaction,
-            guild_id=interaction.guild_id,
-            prefix=self._current_prefix(interaction),
-            page=chosen,
+            guild_id=guild_id,
+            prefix=prefix,
+            page_index=cat_start.get(chosen, 0),
+            target=None,
+        )
+
+    async def _on_prev(self, interaction: discord.Interaction) -> None:
+        guild_id, prefix, idx = self._ctx_state(interaction)
+        await self.renew(
+            interaction,
+            guild_id=guild_id,
+            prefix=prefix,
+            page_index=max(0, idx - 1),
+            target=None,
+        )
+
+    async def _on_next(self, interaction: discord.Interaction) -> None:
+        guild_id, prefix, idx = self._ctx_state(interaction)
+        pages, _ = _build_pages(_collect_categories(self.bot))
+        await self.renew(
+            interaction,
+            guild_id=guild_id,
+            prefix=prefix,
+            page_index=min(len(pages) - 1, idx + 1),
             target=None,
         )
 
     async def _on_home(self, interaction: discord.Interaction) -> None:
+        guild_id, prefix, _ = self._ctx_state(interaction)
         await self.renew(
             interaction,
-            guild_id=interaction.guild_id,
-            prefix=self._current_prefix(interaction),
-            page="overview",
+            guild_id=guild_id,
+            prefix=prefix,
+            page_index=0,
             target=None,
         )
+
+    async def _on_close(self, interaction: discord.Interaction) -> None:
+        owner_id = self.state.get("author_id")
+        if (
+            owner_id
+            and interaction.user
+            and interaction.user.id != owner_id
+            and not (
+                isinstance(interaction.user, discord.Member)
+                and interaction.user.guild_permissions.manage_messages
+            )
+        ):
+            return await interaction.response.send_message(
+                view=ui.err("Only the person who opened this help menu can close it."),
+                ephemeral=True,
+            )
+        try:
+            await interaction.response.defer()
+            if interaction.message:
+                await interaction.message.delete()
+        except discord.HTTPException:
+            pass
 
 
 class Help(commands.Cog):
@@ -457,10 +613,18 @@ class Help(commands.Cog):
     async def help_cmd(self, ctx: bridge.BridgeContext, *, query: str | None = None):
         guild_id = ctx.guild.id if ctx.guild else None
         prefix = _active_prefix(ctx)
+        cats = _collect_categories(self.bot)
+        _, cat_start = _build_pages(cats)
 
         if not query:
             return await ctx.respond(
-                view=HelpView(self.bot, guild_id=guild_id, prefix=prefix, page="overview")
+                view=HelpView(
+                    self.bot,
+                    guild_id=guild_id,
+                    prefix=prefix,
+                    author_id=ctx.author.id,
+                    page_index=0,
+                )
             )
 
         found = _resolve_query(self.bot, query)
@@ -473,14 +637,22 @@ class Help(commands.Cog):
         kind, obj = found
         if kind == "category":
             assert isinstance(obj, CategoryMeta)
-            view = HelpView(self.bot, guild_id=guild_id, prefix=prefix, page=obj.key)
-        else:
-            assert isinstance(obj, commands.Command)
             view = HelpView(
                 self.bot,
                 guild_id=guild_id,
                 prefix=prefix,
-                page="command",
+                author_id=ctx.author.id,
+                page_index=cat_start.get(obj.key, 0),
+            )
+        else:
+            assert isinstance(obj, commands.Command)
+            cat_key = _folder_for_command(obj)[0]
+            view = HelpView(
+                self.bot,
+                guild_id=guild_id,
+                prefix=prefix,
+                author_id=ctx.author.id,
+                page_index=cat_start.get(cat_key, 0),
                 target=obj.qualified_name,
             )
         await ctx.respond(view=view)

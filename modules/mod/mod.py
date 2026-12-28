@@ -18,6 +18,7 @@ from modules.mod._views import (
 )
 
 MAX_TIMEOUT_SECONDS = 28 * 86400
+MAX_SLOWMODE_SECONDS = 6 * 3600
 
 
 def _check_target(ctx: bridge.BridgeContext, target: discord.Member) -> str | None:
@@ -210,6 +211,7 @@ class Moderation(commands.Cog):
     @bridge.bridge_command(aliases=["b"], description="Ban a member (requires confirmation challenge).")
     @bridge.bridge_option("member", discord.Member, description="Member to ban")
     @bridge.bridge_option("reason", str, description="Reason", required=False, default="No reason provided")
+    @bridge.bridge_option("proof", discord.Attachment, description="Optional proof image/file", required=False, default=None)
     @bridge.guild_only()
     @bridge.has_permissions(ban_members=True)
     async def ban(
@@ -218,11 +220,12 @@ class Moderation(commands.Cog):
         member: discord.Member,
         *,
         reason: str = "No reason provided",
+        proof: discord.Attachment | None = None,
     ):
         if err := _check_target(ctx, member):
             return await ctx.respond(view=ui.err(err), ephemeral=True)
 
-        preloaded = await extract_prefix_attachments(getattr(ctx, "message", None))
+        preloaded = await extract_prefix_attachments(getattr(ctx, "message", None), proof)
 
         async def _confirm(interaction: discord.Interaction) -> None:
             await interaction.response.defer()
@@ -263,6 +266,7 @@ class Moderation(commands.Cog):
     @bridge.bridge_command(aliases=["forceban", "fb"], description="Force-ban a user immediately without confirmation.")
     @bridge.bridge_option("user", discord.User, description="Member or user ID to force-ban")
     @bridge.bridge_option("reason", str, description="Reason", required=False, default="No reason provided")
+    @bridge.bridge_option("proof", discord.Attachment, description="Optional proof image/file", required=False, default=None)
     @bridge.guild_only()
     @bridge.has_permissions(ban_members=True)
     async def fban(
@@ -271,6 +275,7 @@ class Moderation(commands.Cog):
         user: discord.User,
         *,
         reason: str = "No reason provided",
+        proof: discord.Attachment | None = None,
     ):
         member = ctx.guild.get_member(user.id)
         if member is not None:
@@ -281,7 +286,7 @@ class Moderation(commands.Cog):
         elif user.id == ctx.bot.user.id:
             return await ctx.respond(view=ui.err("I can't ban myself."), ephemeral=True)
 
-        attachments = await extract_prefix_attachments(getattr(ctx, "message", None))
+        attachments = await extract_prefix_attachments(getattr(ctx, "message", None), proof)
         dm_sent: bool | None = None
         if member is not None:
             # Strict 1s timeout so emergency force-bans never stall
@@ -346,6 +351,7 @@ class Moderation(commands.Cog):
     @bridge.bridge_command(aliases=["k"], description="Kick a member from the server.")
     @bridge.bridge_option("member", discord.Member, description="Member to kick")
     @bridge.bridge_option("reason", str, description="Reason", required=False, default="No reason provided")
+    @bridge.bridge_option("proof", discord.Attachment, description="Optional proof image/file", required=False, default=None)
     @bridge.guild_only()
     @bridge.has_permissions(kick_members=True)
     async def kick(
@@ -354,11 +360,12 @@ class Moderation(commands.Cog):
         member: discord.Member,
         *,
         reason: str = "No reason provided",
+        proof: discord.Attachment | None = None,
     ):
         if err := _check_target(ctx, member):
             return await ctx.respond(view=ui.err(err), ephemeral=True)
 
-        attachments = await extract_prefix_attachments(getattr(ctx, "message", None))
+        attachments = await extract_prefix_attachments(getattr(ctx, "message", None), proof)
         dm_sent = await notify_target_dm(
             member,
             ctx.guild,
@@ -389,6 +396,7 @@ class Moderation(commands.Cog):
         default="5m",
     )
     @bridge.bridge_option("reason", str, description="Reason", required=False, default="No reason provided")
+    @bridge.bridge_option("proof", discord.Attachment, description="Optional proof image/file", required=False, default=None)
     @bridge.guild_only()
     @bridge.has_permissions(moderate_members=True)
     async def timeout(
@@ -398,6 +406,7 @@ class Moderation(commands.Cog):
         duration: str = "5m",
         *,
         reason: str = "No reason provided",
+        proof: discord.Attachment | None = None,
     ):
         if err := _check_target(ctx, member):
             return await ctx.respond(view=ui.err(err), ephemeral=True)
@@ -415,7 +424,7 @@ class Moderation(commands.Cog):
                 return await ctx.respond(view=ui.err(str(err)), ephemeral=True)
 
         pretty = format_duration(delta)
-        attachments = await extract_prefix_attachments(getattr(ctx, "message", None))
+        attachments = await extract_prefix_attachments(getattr(ctx, "message", None), proof)
         await member.timeout_for(delta, reason=f"{ctx.author}: {reason}")
         dm_sent = await notify_target_dm(
             member,
@@ -518,13 +527,21 @@ class Moderation(commands.Cog):
     @bridge.bridge_command(aliases=["w"], description="Warn a member.")
     @bridge.bridge_option("member", discord.Member, description="Member to warn")
     @bridge.bridge_option("reason", str, description="Warning reason")
+    @bridge.bridge_option("proof", discord.Attachment, description="Optional proof image/file", required=False, default=None)
     @bridge.guild_only()
     @bridge.has_permissions(moderate_members=True)
-    async def warn(self, ctx: bridge.BridgeContext, member: discord.Member, *, reason: str):
+    async def warn(
+        self,
+        ctx: bridge.BridgeContext,
+        member: discord.Member,
+        *,
+        reason: str,
+        proof: discord.Attachment | None = None,
+    ):
         if err := _check_target(ctx, member):
             return await ctx.respond(view=ui.err(err), ephemeral=True)
 
-        attachments = await extract_prefix_attachments(getattr(ctx, "message", None))
+        attachments = await extract_prefix_attachments(getattr(ctx, "message", None), proof)
         store = get_mod_store(self.bot)
         rec = store.add_warning(ctx.guild.id, member.id, ctx.author.id, reason.strip())
         total = len(store.list_warnings(ctx.guild.id, member.id))
@@ -591,6 +608,94 @@ class Moderation(commands.Cog):
     async def clearwarns(self, ctx: bridge.BridgeContext, member: discord.Member):
         count = get_mod_store(self.bot).clear_warnings(ctx.guild.id, member.id)
         await ctx.respond(view=ui.ok(f"Cleared `{count}` warning(s) for {member.mention}."))
+
+    # --- Channel controls ---
+
+    @bridge.bridge_command(aliases=["sm", "slow"], description="Set channel slowmode (e.g. 10s, 1m30s, off).")
+    @bridge.bridge_option("duration", str, description="Duration up to 6h, or 'off'/'0' to disable")
+    @bridge.bridge_option("channel", discord.TextChannel, description="Target channel", required=False, default=None)
+    @bridge.guild_only()
+    @bridge.has_permissions(manage_channels=True)
+    async def slowmode(
+        self,
+        ctx: bridge.BridgeContext,
+        duration: str,
+        channel: discord.TextChannel | None = None,
+    ):
+        target = channel or ctx.channel
+        if not isinstance(target, discord.TextChannel):
+            return await ctx.respond(view=ui.err("Slowmode only works on text channels."), ephemeral=True)
+
+        low = duration.strip().lower()
+        if low in ("0", "0s", "off", "disable", "none", "clear"):
+            seconds = 0
+            pretty = "off"
+        else:
+            try:
+                delta = parse_duration(duration, min_seconds=1, max_seconds=MAX_SLOWMODE_SECONDS)
+            except ValueError as err:
+                return await ctx.respond(view=ui.err(str(err)), ephemeral=True)
+            seconds = int(delta.total_seconds())
+            pretty = format_duration(delta)
+
+        await target.edit(slowmode_delay=seconds, reason=f"Slowmode set by {ctx.author}")
+        case = await self._record_case(
+            ctx,
+            "slowmode",
+            None,
+            f"Slowmode set to {pretty} in #{target.name}",
+            duration=pretty if seconds else None,
+        )
+        if seconds == 0:
+            await ctx.respond(view=ui.ok(f"Disabled slowmode in {target.mention} (`Case #{case.case_id}`)."))
+        else:
+            await ctx.respond(
+                view=ui.ok(f"Set slowmode in {target.mention} to `{pretty}` (`Case #{case.case_id}`).")
+            )
+
+    @bridge.bridge_command(aliases=["lockdown"], description="Lock a channel so @everyone cannot send messages.")
+    @bridge.bridge_option("channel", discord.TextChannel, description="Channel to lock", required=False, default=None)
+    @bridge.bridge_option("reason", str, description="Reason", required=False, default="No reason provided")
+    @bridge.guild_only()
+    @bridge.has_permissions(manage_channels=True)
+    async def lock(
+        self,
+        ctx: bridge.BridgeContext,
+        channel: discord.TextChannel | None = None,
+        *,
+        reason: str = "No reason provided",
+    ):
+        target = channel or ctx.channel
+        if not isinstance(target, discord.TextChannel):
+            return await ctx.respond(view=ui.err("Can only lock text channels."), ephemeral=True)
+
+        overwrite = target.overwrites_for(ctx.guild.default_role)
+        overwrite.send_messages = False
+        await target.set_permissions(ctx.guild.default_role, overwrite=overwrite, reason=f"{ctx.author}: {reason}")
+        case = await self._record_case(ctx, "lock", None, f"Locked #{target.name} · {reason}")
+        await ctx.respond(view=ui.ok(f"Locked {target.mention} (`Case #{case.case_id}`) · `{reason}`"))
+
+    @bridge.bridge_command(aliases=["unlockdown"], description="Unlock a locked channel.")
+    @bridge.bridge_option("channel", discord.TextChannel, description="Channel to unlock", required=False, default=None)
+    @bridge.bridge_option("reason", str, description="Reason", required=False, default="No reason provided")
+    @bridge.guild_only()
+    @bridge.has_permissions(manage_channels=True)
+    async def unlock(
+        self,
+        ctx: bridge.BridgeContext,
+        channel: discord.TextChannel | None = None,
+        *,
+        reason: str = "No reason provided",
+    ):
+        target = channel or ctx.channel
+        if not isinstance(target, discord.TextChannel):
+            return await ctx.respond(view=ui.err("Can only unlock text channels."), ephemeral=True)
+
+        overwrite = target.overwrites_for(ctx.guild.default_role)
+        overwrite.send_messages = None
+        await target.set_permissions(ctx.guild.default_role, overwrite=overwrite, reason=f"{ctx.author}: {reason}")
+        case = await self._record_case(ctx, "unlock", None, f"Unlocked #{target.name} · {reason}")
+        await ctx.respond(view=ui.ok(f"Unlocked {target.mention} (`Case #{case.case_id}`) · `{reason}`"))
 
 
 def setup(bot):

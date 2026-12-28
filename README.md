@@ -20,7 +20,8 @@ Aiko/
     ├── dev.py        # /module list|load|unload|reload|sync (persistent V2 panel)
     ├── logs/         # /logs setup|channel|disable (toggleable V2 audit logs)
     ├── roles/        # /role give|remove|toggle|info + /selfrole setup|panel
-    ├── mod/          # /ban, /unban, /kick, /timeout, /purge, /warn, /warnings
+    ├── mod/          # /ban, /fban, /kick, /timeout, /purge, /warn, /case, /modlog, /slowmode, /lock
+    ├── utility.py    # /userinfo, /serverinfo, /avatar, /snipe (manage_messages)
     └── tickets/      # /ticket setup|panel|open|add|remove|rename|close (persistent V2)
 ```
 

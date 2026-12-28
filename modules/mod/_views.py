@@ -20,6 +20,9 @@ ACTION_STYLE: dict[str, tuple[str, int]] = {
     "untimeout": ("🔊 Untimeout", ui.GREEN),
     "warn": ("⚠️ Warn", ui.YELLOW),
     "purge": ("🧹 Purge", ui.ACCENT),
+    "slowmode": ("🐢 Slowmode", ui.ACCENT),
+    "lock": ("🔒 Lock", ui.RED),
+    "unlock": ("🔓 Unlock", ui.GREEN),
 }
 
 _DM_VERB: dict[str, str] = {
@@ -53,13 +56,18 @@ def _is_image(att: discord.Attachment) -> bool:
 
 async def extract_prefix_attachments(
     message: discord.Message | None,
+    extra: discord.Attachment | None = None,
 ) -> list[ProofAttachment]:
-    """Download attachments from a prefix command message so proof survives deletion and can be forwarded."""
-    if not message or not message.attachments:
-        return []
+    """Download attachments from a prefix message and/or slash proof option."""
+    raw: list[discord.Attachment] = []
+    if extra is not None:
+        raw.append(extra)
+    if message and message.attachments:
+        seen = {a.id for a in raw}
+        raw.extend(a for a in message.attachments if a.id not in seen)
 
     items: list[ProofAttachment] = []
-    for idx, att in enumerate(message.attachments[:4]):
+    for idx, att in enumerate(raw[:4]):
         if att.size > _MAX_ATTACH_BYTES:
             continue
         try:

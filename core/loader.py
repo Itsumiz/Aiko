@@ -1,4 +1,6 @@
 import ast
+import importlib
+import sys
 from pathlib import Path
 
 from core import config, console, ui
@@ -74,9 +76,29 @@ class ModuleLoader:
         ui.unregister_module_views(dotted)
         self.bot.unload_extension(dotted)
 
+    def _reload_helpers(self, dotted: str) -> None:
+        """Reload sibling underscore helper modules (e.g. modules.mod._store, _views)."""
+        parts = dotted.split(".")
+        if len(parts) < 3:
+            return
+        folder_prefix = f"{'.'.join(parts[:-1])}."
+        helpers = sorted(
+            name
+            for name in list(sys.modules)
+            if name.startswith(folder_prefix)
+            and name != dotted
+            and name.removeprefix(folder_prefix).startswith("_")
+        )
+        # Reload _store before _views so views import updated store symbols
+        helpers.sort(key=lambda n: (0 if "store" in n else 1, n))
+        for mod_name in helpers:
+            ui.unregister_module_views(mod_name)
+            importlib.reload(sys.modules[mod_name])
+
     def reload(self, name: str) -> None:
         dotted = self.resolve(name)
         ui.unregister_module_views(dotted)
+        self._reload_helpers(dotted)
         if dotted in self.bot.extensions:
             self.bot.reload_extension(dotted)
         else:

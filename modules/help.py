@@ -519,9 +519,41 @@ class HelpView(ui.PersistentView):
 
     def _ctx_state(self, interaction: discord.Interaction) -> tuple[int | None, str, int]:
         guild_id = interaction.guild_id
-        prefix = self.state.get("prefix") or self.bot.db.get_prefixes(guild_id)[0]
-        idx = int(self.state.get("page_index") or 0)
-        return guild_id, prefix, idx
+        prefix = self.state.get("prefix")
+        idx = self.state.get("page_index")
+
+        # Recover current page & prefix from message components after a bot restart
+        if (idx is None or prefix is None) and interaction.message:
+            for comp in self._walk_raw_components(interaction.message.components):
+                cid = getattr(comp, "custom_id", None)
+                if idx is None and cid == "aiko:help:indicator":
+                    label = getattr(comp, "label", "") or ""
+                    if "/" in label:
+                        left = label.split("/", 1)[0].strip()
+                        if left.isdigit():
+                            idx = max(0, int(left) - 1)
+                if prefix is None:
+                    content = getattr(comp, "content", None) or ""
+                    if "-# Prefix `" in content:
+                        after = content.split("-# Prefix `", 1)[1]
+                        if "`" in after:
+                            prefix = after.split("`", 1)[0]
+
+        if not prefix:
+            prefix = self.bot.db.get_prefixes(guild_id)[0]
+        return guild_id, prefix, int(idx or 0)
+
+    @staticmethod
+    def _walk_raw_components(components):
+        for comp in components or ():
+            yield comp
+            for attr in ("children", "components", "items"):
+                sub = getattr(comp, attr, None)
+                if sub:
+                    yield from HelpView._walk_raw_components(sub)
+            acc = getattr(comp, "accessory", None)
+            if acc:
+                yield acc
 
     async def _on_select(self, interaction: discord.Interaction) -> None:
         guild_id, prefix, _ = self._ctx_state(interaction)

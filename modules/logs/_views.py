@@ -47,7 +47,7 @@ class LogSetupView(ui.PersistentView):
         self.add_item(
             discord.ui.Container(
                 discord.ui.TextDisplay(
-                    f"### ✦ Server Logs\n"
+                    f"### Server Logs\n"
                     f"**Channel** {ch_text}\n"
                     f"{status_line}"
                 ),

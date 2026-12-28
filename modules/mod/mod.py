@@ -161,13 +161,13 @@ class Moderation(commands.Cog):
 
         lines = []
         for c in cases:
-            icon = ACTION_STYLE.get(c.action, ("✦", ui.ACCENT))[0].split()[0]
+            label = ACTION_STYLE.get(c.action, (c.action.title(), ui.ACCENT))[0]
             target = f"<@{c.target_id}>" if c.target_id else "channel"
             dur = f" (`{c.duration}`)" if c.duration else ""
             reason = c.reason if len(c.reason) <= 60 else f"{c.reason[:59]}…"
-            lines.append(f"`#{c.case_id}` {icon} **{c.action}** {target}{dur} · {reason}")
+            lines.append(f"`#{c.case_id}` **{label}** {target}{dur} · {reason}")
 
-        title = f"✦ Cases · {member.display_name}" if member else "✦ Recent Cases"
+        title = f"Cases · {member.display_name}" if member else "Recent Cases"
         await ctx.respond(
             view=ui.card(
                 title,
@@ -595,7 +595,7 @@ class Moderation(commands.Cog):
         ]
         await ctx.respond(
             view=ui.card(
-                f"✦ Warnings · {member.display_name} ({len(warns)})",
+                f"Warnings · {member.display_name} ({len(warns)})",
                 "\n".join(lines),
                 color=ui.YELLOW,
                 footer="Use delwarn <id> or clearwarns <member>",

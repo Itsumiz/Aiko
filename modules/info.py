@@ -33,7 +33,7 @@ class InfoView(ui.PersistentView):
             discord.ui.Container(
                 discord.ui.Section(
                     discord.ui.TextDisplay(
-                        f"### ✦ Aiko\n"
+                        f"### Aiko Status\n"
                         f"`{self.bot.latency_ms}` · `{uptime}` · `{len(self.bot.guilds)}` guilds"
                     ),
                     accessory=refresh,
@@ -57,7 +57,7 @@ class Info(commands.Cog):
 
     @bridge.bridge_command(aliases=["p", "latency"], description="Check bot latency.")
     async def ping(self, ctx: bridge.BridgeContext):
-        await ctx.respond(view=ui.notice(f"✦ Pong · `{self.bot.latency_ms}`"))
+        await ctx.respond(view=ui.notice(f"Pong · `{self.bot.latency_ms}`"))
 
     @bridge.bridge_command(aliases=["about", "status"], description="Show bot info and loaded modules.")
     async def info(self, ctx: bridge.BridgeContext):

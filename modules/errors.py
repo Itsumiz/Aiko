@@ -105,8 +105,8 @@ class ErrorHandler(commands.Cog):
                 try:
                     await channel.send(
                         view=ui.card(
-                            f"✦ Error #{code}",
-                            f"**Source** `{source}`  ·  **User** {who}\n"
+                            f"Error #{code}",
+                            f"**Source** `{source}` · **User** {who}\n"
                             f"**Where** {where}\n"
                             f"```py\n{snippet}\n```",
                             color=ui.RED,

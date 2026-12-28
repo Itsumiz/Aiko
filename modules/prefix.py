@@ -72,7 +72,7 @@ class PrefixView(ui.PersistentView):
         self.add_item(
             discord.ui.Container(
                 discord.ui.TextDisplay(
-                    f"### ✦ Prefixes\n"
+                    f"### Server Prefixes\n"
                     f"{formatted}\n"
                     f"-# Mentioning the bot always works"
                 ),

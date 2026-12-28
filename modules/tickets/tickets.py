@@ -34,6 +34,8 @@ class Tickets(commands.Cog):
             )
         await ctx.respond(view=TicketSetupView(self.bot, guild_id=ctx.guild.id), ephemeral=True)
 
+    ticket.callback.__help_perm__ = "Manage Server"
+
     @ticket.command(name="panel", aliases=["send"], description="Post an Open Ticket panel in this channel.")
     @bridge.bridge_option("title", str, description="Panel title", required=False, default=None)
     @bridge.bridge_option(

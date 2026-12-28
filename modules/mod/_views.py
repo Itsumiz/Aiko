@@ -13,16 +13,16 @@ from modules.logs._store import get_log_store
 from modules.mod._store import ModCase, get_mod_store
 
 ACTION_STYLE: dict[str, tuple[str, int]] = {
-    "ban": ("🔨 Ban", ui.RED),
-    "unban": ("🔓 Unban", ui.GREEN),
-    "kick": ("👢 Kick", ui.YELLOW),
-    "timeout": ("⏳ Timeout", ui.YELLOW),
-    "untimeout": ("🔊 Untimeout", ui.GREEN),
-    "warn": ("⚠️ Warn", ui.YELLOW),
-    "purge": ("🧹 Purge", ui.ACCENT),
-    "slowmode": ("🐢 Slowmode", ui.ACCENT),
-    "lock": ("🔒 Lock", ui.RED),
-    "unlock": ("🔓 Unlock", ui.GREEN),
+    "ban": ("Ban", ui.RED),
+    "unban": ("Unban", ui.GREEN),
+    "kick": ("Kick", ui.YELLOW),
+    "timeout": ("Timeout", ui.YELLOW),
+    "untimeout": ("Untimeout", ui.GREEN),
+    "warn": ("Warn", ui.YELLOW),
+    "purge": ("Purge", ui.ACCENT),
+    "slowmode": ("Slowmode", ui.ACCENT),
+    "lock": ("Lock", ui.RED),
+    "unlock": ("Unlock", ui.GREEN),
 }
 
 _DM_VERB: dict[str, str] = {
@@ -94,7 +94,7 @@ def _build_proof_embed(
     color: int,
     footer: str,
 ) -> discord.Embed:
-    proof = discord.Embed(title="📎 Attached Proof", color=color)
+    proof = discord.Embed(title="Attached Proof", color=color)
     primary_img = next((a.filename for a in attachments if a.is_image), None)
     if primary_img:
         proof.set_image(url=f"attachment://{primary_img}")
@@ -119,28 +119,22 @@ def build_dm_embeds(
     attachments: list[ProofAttachment] | None = None,
 ) -> list[discord.Embed]:
     """Build 1 or 2 embeds to notify a member about a moderation action."""
-    label, color = ACTION_STYLE.get(action, (f"✦ {action.title()}", ui.ACCENT))
+    label, color = ACTION_STYLE.get(action, (action.title(), ui.ACCENT))
     verb = _DM_VERB.get(action, f"Moderation action (**{action}**) in")
-    now = datetime.now(UTC)
-    ts = int(now.timestamp())
+    ts = int(datetime.now(UTC).timestamp())
 
     embed = discord.Embed(
         title=f"{label} · {guild.name}",
         description=f"{verb} **{guild.name}**.",
         color=color,
-        timestamp=now,
     )
     if guild.icon:
-        embed.set_thumbnail(url=guild.icon.url)
-    embed.set_author(
-        name=f"Moderator: {moderator.display_name} (@{moderator.name})",
-        icon_url=moderator.display_avatar.url,
-    )
-    embed.add_field(name="Reason", value=reason, inline=False)
+        embed.set_author(name=guild.name, icon_url=guild.icon.url)
+    embed.add_field(name="Moderator", value=f"{moderator.display_name} (`@{moderator.name}`)", inline=True)
     if duration:
         embed.add_field(name="Duration", value=f"`{duration}`", inline=True)
-    embed.add_field(name="Date", value=f"<t:{ts}:F>", inline=True)
-    embed.set_footer(text=f"{guild.name} · Moderation Notice")
+    embed.add_field(name="Date", value=f"<t:{ts}:F>", inline=False)
+    embed.add_field(name="Reason", value=reason, inline=False)
 
     embeds = [embed]
     if attachments:
@@ -148,7 +142,7 @@ def build_dm_embeds(
             _build_proof_embed(
                 attachments,
                 color=color,
-                footer=f"{guild.name} · {len(attachments)} attachment(s)",
+                footer=f"{len(attachments)} attachment(s)",
             )
         )
     return embeds
@@ -197,8 +191,8 @@ def build_case_embeds(
     attachments: list[ProofAttachment] | None = None,
     dm_sent: bool | None = None,
 ) -> list[discord.Embed]:
-    """Build 1 or 2 rich Discord embeds (Case + Profiles, plus Proof embed if attached)."""
-    label, color = ACTION_STYLE.get(case.action, (f"✦ {case.action.title()}", ui.ACCENT))
+    """Build 1 or 2 clean Discord embeds (Case + Profiles, plus Proof embed if attached)."""
+    label, color = ACTION_STYLE.get(case.action, (case.action.title(), ui.ACCENT))
 
     mod = guild.get_member(case.mod_id) or bot.get_user(case.mod_id)
     target = (
@@ -207,52 +201,45 @@ def build_case_embeds(
         else None
     )
 
-    embed = discord.Embed(
-        title=f"{label} · Case #{case.case_id}",
-        color=color,
-        timestamp=datetime.fromtimestamp(case.created_at, tz=UTC),
-    )
+    embed = discord.Embed(title=f"{label} · Case #{case.case_id}", color=color)
 
-    if mod:
-        embed.set_author(
-            name=f"Moderator: {mod.display_name} (@{mod.name})",
-            icon_url=mod.display_avatar.url,
-        )
-        mod_val = f"{mod.mention}\n`{mod}`\nID: `{mod.id}`"
-    else:
-        embed.set_author(name=f"Moderator ID: {case.mod_id}")
-        mod_val = f"<@{case.mod_id}>\nID: `{case.mod_id}`"
-
+    # Clearly labeled target profile at top (avatar belongs to the labeled person)
     if target:
-        embed.set_thumbnail(url=target.display_avatar.url)
-        created = discord.utils.format_dt(target.created_at, style="d")
-        target_val = f"{target.mention}\n`{target}`\nID: `{target.id}` · Created {created}"
+        embed.set_author(
+            name=f"Target: {target.display_name} (@{target.name})",
+            icon_url=target.display_avatar.url,
+        )
+        created = discord.utils.format_dt(target.created_at, style="D")
+        target_val = f"{target.mention}\n`{target.id}`\nCreated {created}"
     elif case.target_id:
-        target_val = f"<@{case.target_id}>\nID: `{case.target_id}`"
+        embed.set_author(name=f"Target ID: {case.target_id}")
+        target_val = f"<@{case.target_id}>\n`{case.target_id}`"
     else:
-        target_val = "*Channel / Bulk Action*"
+        target_val = "Channel action"
+
+    # Moderator stated once
+    mod_val = f"{mod.mention}\n`{mod.id}`" if mod else f"<@{case.mod_id}>\n`{case.mod_id}`"
 
     embed.add_field(name="Target", value=target_val, inline=True)
-    embed.add_field(name="In Charge", value=mod_val, inline=True)
+    embed.add_field(name="Moderator", value=mod_val, inline=True)
 
-    date_lines = [f"<t:{case.created_at}:F>", f"<t:{case.created_at}:R>"]
+    # Date stated once (full unambiguous weekday + date + time)
+    meta_lines = [f"<t:{case.created_at}:F>"]
     if case.duration:
-        date_lines.append(f"Duration: `{case.duration}`")
+        meta_lines.append(f"Duration: `{case.duration}`")
     if case.channel_id:
-        date_lines.append(f"Channel: <#{case.channel_id}>")
-    if dm_sent is not None:
-        date_lines.append(f"DM Notice: `{'Sent' if dm_sent else 'Closed / Timed out'}`")
-    embed.add_field(name="Details", value="\n".join(date_lines), inline=False)
+        meta_lines.append(f"Channel: <#{case.channel_id}>")
+    embed.add_field(name="Details", value="\n".join(meta_lines), inline=False)
 
     embed.add_field(name="Reason", value=case.reason, inline=False)
 
     if include_jump and case.log_channel_id and case.log_message_id:
         url = f"https://discord.com/channels/{case.guild_id}/{case.log_channel_id}/{case.log_message_id}"
-        embed.add_field(name="Mod Log", value=f"[Jump to log message]({url})", inline=False)
+        embed.add_field(name="Mod Log", value=f"[Jump to log]({url})", inline=False)
 
     footer_parts = [f"Case #{case.case_id}"]
-    if case.target_id:
-        footer_parts.append(f"Target ID: {case.target_id}")
+    if dm_sent is not None:
+        footer_parts.append("DM sent" if dm_sent else "DM unavailable")
     embed.set_footer(text=" · ".join(footer_parts))
 
     embeds = [embed]
@@ -266,7 +253,7 @@ def build_case_embeds(
             )
         )
     elif case.proof_url:
-        proof = discord.Embed(title="📎 Attached Proof", color=color)
+        proof = discord.Embed(title="Attached Proof", color=color)
         if case.proof_url.split("?")[0].lower().endswith(_IMAGE_EXTS):
             proof.set_image(url=case.proof_url)
         else:
@@ -352,7 +339,7 @@ class ModLogSetupView(ui.PersistentView):
         self.add_item(
             discord.ui.Container(
                 discord.ui.TextDisplay(
-                    f"### ✦ Mod Log\n"
+                    f"### Mod Log\n"
                     f"**Channel** {ch_text}\n"
                     f"-# Every ban, kick, timeout, warn, and purge logs here with full profiles & proof"
                 ),
@@ -486,7 +473,7 @@ class BanConfirmView(discord.ui.DesignerView):
         self.add_item(
             discord.ui.Container(
                 discord.ui.TextDisplay(
-                    f"### 🔨 Confirm Ban\n"
+                    f"### Confirm Ban\n"
                     f"Are you sure you want to ban {self.target.mention} (`{self.target}`)?\n"
                     f"**Reason** {self.reason}\n"
                     f"{prompt}\n"

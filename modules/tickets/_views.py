@@ -206,8 +206,8 @@ class TicketSetupView(ui.PersistentView):
         self.add_item(
             discord.ui.Container(
                 discord.ui.TextDisplay(
-                    f"### ✦ Ticket Setup\n"
-                    f"**Category** {cat}  ·  **Staff** {role}\n"
+                    f"### Ticket Setup\n"
+                    f"**Category** {cat} · **Staff** {role}\n"
                     f"**Logs** {logs}"
                 ),
                 discord.ui.ActionRow(cat_select),
@@ -275,7 +275,7 @@ class TicketPanelView(ui.PersistentView):
 
         self.add_item(
             discord.ui.Container(
-                discord.ui.TextDisplay(f"### ✦ {title}\n{description}"),
+                discord.ui.TextDisplay(f"### {title}\n{description}"),
                 discord.ui.ActionRow(open_btn),
                 color=ui.ACCENT,
             )
@@ -326,8 +326,8 @@ class TicketOpenView(ui.PersistentView):
         self.add_item(
             discord.ui.Container(
                 discord.ui.TextDisplay(
-                    f"### ✦ {title}\n"
-                    f"🟢 {owner}{staff_ping}  ·  **Staff** {claimed}\n"
+                    f"### {title}\n"
+                    f"Open · {owner}{staff_ping} · **Staff** {claimed}\n"
                     f"-# {reason}"
                 ),
                 discord.ui.ActionRow(claim_btn, close_btn),
@@ -419,8 +419,8 @@ class TicketClosedView(ui.PersistentView):
         self.add_item(
             discord.ui.Container(
                 discord.ui.TextDisplay(
-                    f"### ✦ {title}\n"
-                    f"🔒 Closed by {closer}  ·  **Owner** {owner}"
+                    f"### {title}\n"
+                    f"Closed by {closer} · **Owner** {owner}"
                 ),
                 discord.ui.ActionRow(reopen_btn, transcript_btn, delete_btn),
                 color=ui.YELLOW,

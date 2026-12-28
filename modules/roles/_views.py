@@ -80,7 +80,7 @@ class SelfRoleSetupView(ui.PersistentView):
         self.add_item(
             discord.ui.Container(
                 discord.ui.TextDisplay(
-                    f"### ✦ Self-Role Builder\n"
+                    f"### Self-Role Builder\n"
                     f"**Title** {draft.title}\n"
                     f"**Roles ({len(draft.role_ids)})** {roles_text}\n"
                     f"-# {draft.description}"
@@ -206,7 +206,7 @@ class SelfRolePanelView(ui.PersistentView):
 
         self.add_item(
             discord.ui.Container(
-                discord.ui.TextDisplay(f"### ✦ {title}\n{description}"),
+                discord.ui.TextDisplay(f"### {title}\n{description}"),
                 discord.ui.ActionRow(select),
                 color=ui.ACCENT,
             )

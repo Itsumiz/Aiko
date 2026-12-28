@@ -51,8 +51,8 @@ class Roles(commands.Cog):
 
         await ctx.respond(
             view=ui.card(
-                f"✦ @{role.name}",
-                f"**Color** `{str(role.color)}`  ·  **Members** `{len(role.members)}`  ·  **Pos** `{role.position}`\n"
+                f"@{role.name}",
+                f"**Color** `{str(role.color)}` · **Members** `{len(role.members)}` · **Position** `{role.position}`\n"
                 f"**Created** {created}{flag_str}",
                 color=color,
                 footer=f"ID {role.id}",

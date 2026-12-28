@@ -91,15 +91,15 @@ class Utility(commands.Cog):
             discord.ui.Container(
                 discord.ui.Section(
                     discord.ui.TextDisplay(
-                        f"### ✦ {target.display_name}\n"
-                        f"{target.mention}  ·  `@{target.name}`\n"
+                        f"### {target.display_name}\n"
+                        f"{target.mention} · `@{target.name}`\n"
                         f"-# ID {target.id}"
                     ),
                     accessory=discord.ui.Thumbnail(target.display_avatar.url),
                 ),
                 discord.ui.Separator(),
                 discord.ui.TextDisplay(
-                    f"**Created** {created}  ·  **Joined** {joined}{badge_line}\n"
+                    f"**Created** {created} · **Joined** {joined}{badge_line}\n"
                     f"**Roles ({len(roles)})** {role_str}"
                 ),
                 color=color,
@@ -122,8 +122,8 @@ class Utility(commands.Cog):
         roles = max(0, len(g.roles) - 1)
 
         header = discord.ui.TextDisplay(
-            f"### ✦ {g.name}\n"
-            f"Owner <@{g.owner_id}>  ·  Created {created}\n"
+            f"### {g.name}\n"
+            f"Owner <@{g.owner_id}> · Created {created}\n"
             f"-# ID {g.id}"
         )
         top: discord.ui.ViewItem = (
@@ -139,7 +139,7 @@ class Utility(commands.Cog):
                 discord.ui.TextDisplay(
                     f"**Members** `{humans}` humans · `{bots}` bots\n"
                     f"**Channels** `{text_ch}` text · `{voice_ch}` voice\n"
-                    f"**Roles** `{roles}`  ·  **Boosts** `Tier {g.premium_tier}` (`{g.premium_subscription_count}`)"
+                    f"**Roles** `{roles}` · **Boosts** `Tier {g.premium_tier}` (`{g.premium_subscription_count}`)"
                 ),
                 color=ui.ACCENT,
             )
@@ -148,7 +148,7 @@ class Utility(commands.Cog):
 
     @bridge.bridge_command(
         aliases=["av", "pfp"],
-        description="Show a member's full-size avatar.",
+        description="Show a member's full-size avatar with download links.",
     )
     @bridge.bridge_option(
         "member",
@@ -164,20 +164,51 @@ class Utility(commands.Cog):
     ):
         target = member or ctx.author
         av = target.display_avatar
-        links = [
-            f"[PNG]({av.with_format('png').with_size(1024).url})",
-            f"[WEBP]({av.with_format('webp').with_size(1024).url})",
-        ]
-        if av.is_animated():
-            links.append(f"[GIF]({av.with_format('gif').with_size(1024).url})")
-
-        embed = discord.Embed(
-            title=f"✦ {target.display_name}",
-            description=" · ".join(links),
-            color=target.color.value if getattr(target, "color", None) and target.color.value else ui.ACCENT,
+        color = (
+            target.color.value
+            if getattr(target, "color", None) and target.color.value
+            else ui.ACCENT
         )
+
+        embed = discord.Embed(color=color)
+        embed.set_author(name=f"{target.display_name} (@{target.name})")
         embed.set_image(url=av.with_size(1024).url)
-        await ctx.respond(embed=embed)
+        embed.set_footer(text=f"ID {target.id}")
+
+        link_view = discord.ui.View(timeout=None)
+        link_view.add_item(
+            discord.ui.Button(
+                label="PNG",
+                style=discord.ButtonStyle.link,
+                url=av.with_format("png").with_size(1024).url,
+            )
+        )
+        link_view.add_item(
+            discord.ui.Button(
+                label="WEBP",
+                style=discord.ButtonStyle.link,
+                url=av.with_format("webp").with_size(1024).url,
+            )
+        )
+        if av.is_animated():
+            link_view.add_item(
+                discord.ui.Button(
+                    label="GIF",
+                    style=discord.ButtonStyle.link,
+                    url=av.with_format("gif").with_size(1024).url,
+                )
+            )
+        global_av = getattr(target, "avatar", None)
+        if global_av and global_av.url != av.url:
+            link_view.add_item(
+                discord.ui.Button(
+                    label="Global Avatar",
+                    style=discord.ButtonStyle.link,
+                    url=global_av.with_size(1024).url,
+                )
+            )
+
+        await ctx.respond(embed=embed, view=link_view)
 
     @bridge.bridge_command(
         aliases=["s"],

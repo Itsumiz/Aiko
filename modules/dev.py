@@ -55,7 +55,7 @@ class ModulesView(ui.PersistentView):
         self.add_item(
             discord.ui.Container(
                 discord.ui.TextDisplay(
-                    f"### ✦ Modules ({len(active)}/{len(discovered)})\n{body}{footer}"
+                    f"### Modules ({len(active)}/{len(discovered)})\n{body}{footer}"
                 ),
                 discord.ui.ActionRow(reload_btn, sync_btn, refresh_btn),
                 color=ui.ACCENT,

@@ -232,8 +232,10 @@ class Dev(commands.Cog):
     @commands.is_owner()
     async def sync(self, ctx: bridge.BridgeContext):
         await ctx.defer(ephemeral=True)
-        await self.bot.sync_commands()
-        await ctx.respond(view=ui.ok("Commands synced"), ephemeral=True)
+        check_guilds = [ctx.guild.id] if (ctx.guild and not self.bot.debug_guilds) else []
+        await self.bot.sync_commands(check_guilds=check_guilds)
+        scope = "global" if not self.bot.debug_guilds else f"{len(self.bot.debug_guilds)} guild(s)"
+        await ctx.respond(view=ui.ok(f"Commands synced ({scope})"), ephemeral=True)
 
     @module.command(aliases=["em"], description="Refresh and list available bot custom emojis.")
     @commands.is_owner()

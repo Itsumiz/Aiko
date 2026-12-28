@@ -22,6 +22,7 @@ Aiko/
     ├── roles/        # /role give|remove|toggle|info + /selfrole setup|panel
     ├── mod/          # /ban, /fban, /kick, /timeout, /purge, /warn, /case, /modlog, /slowmode, /lock
     ├── utility.py    # /userinfo, /serverinfo, /avatar, /snipe (manage_messages)
+    ├── tags/         # /tag browse|get|create|edit|delete|info|prefix + quick trigger
     └── tickets/      # /ticket setup|panel|open|add|remove|rename|close (persistent V2)
 ```
 

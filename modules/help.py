@@ -23,6 +23,7 @@ FOLDER_EMOJIS: dict[str, str] = {
     "levels": "⭐",
     "giveaways": "🎉",
     "utility": "🔧",
+    "tags": "📌",
 }
 
 PERM_LABELS: dict[str, str] = {

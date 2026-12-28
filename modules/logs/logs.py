@@ -28,9 +28,23 @@ class Logs(commands.Cog):
         invoke_without_command=True,
     )
     @bridge.map_to("setup", description="Interactive server log setup panel.")
+    @bridge.bridge_option(
+        "channel",
+        discord.TextChannel,
+        description="Channel to set directly (optional)",
+        required=False,
+        default=None,
+    )
     @bridge.guild_only()
     @bridge.has_permissions(manage_guild=True)
-    async def logs(self, ctx: bridge.BridgeContext):
+    async def logs(
+        self,
+        ctx: bridge.BridgeContext,
+        channel: discord.TextChannel | None = None,
+    ):
+        if channel is not None:
+            get_log_store(self.bot).set_channel(ctx.guild.id, channel.id)
+            return await ctx.respond(view=ui.ok(f"Logs will be sent to {channel.mention}."))
         await ctx.respond(view=LogSetupView(self.bot, guild_id=ctx.guild.id), ephemeral=True)
 
     @logs.command(name="channel", aliases=["set"], description="Set the server log channel.")

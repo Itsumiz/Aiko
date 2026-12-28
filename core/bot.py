@@ -5,9 +5,11 @@ from datetime import UTC, datetime, timedelta
 import discord
 from discord.ext import bridge, commands
 
-from core import config, console, ui
+from core import config, console, parsers, ui
 from core.db import Database
 from core.loader import ModuleLoader
+
+parsers.install()
 
 
 def _resolve_prefix(bot: "Aiko", message: discord.Message) -> list[str]:

@@ -2,6 +2,7 @@ import discord
 from discord.ext import bridge, commands
 
 from core import ui
+from core.parsers import smart_match
 from core.time import format_duration, parse_duration
 from modules.mod._store import get_mod_store
 from modules.mod._views import (
@@ -81,9 +82,23 @@ class Moderation(commands.Cog):
         invoke_without_command=True,
     )
     @bridge.map_to("setup", description="Interactive mod-log setup panel.")
+    @bridge.bridge_option(
+        "channel",
+        discord.TextChannel,
+        description="Channel to set directly (optional)",
+        required=False,
+        default=None,
+    )
     @bridge.guild_only()
     @bridge.has_permissions(manage_guild=True)
-    async def modlog(self, ctx: bridge.BridgeContext):
+    async def modlog(
+        self,
+        ctx: bridge.BridgeContext,
+        channel: discord.TextChannel | None = None,
+    ):
+        if channel is not None:
+            get_mod_store(self.bot).set_modlog_channel(ctx.guild.id, channel.id)
+            return await ctx.respond(view=ui.ok(f"Mod log channel set to {channel.mention}."))
         await ctx.respond(view=ModLogSetupView(self.bot, guild_id=ctx.guild.id), ephemeral=True)
 
     @modlog.command(name="channel", aliases=["set"], description="Set the mod-log channel.")
@@ -204,24 +219,40 @@ class Moderation(commands.Cog):
         case = await self._record_case(ctx, "ban", member.id, reason)
         await ctx.respond(view=ui.ok(f"Banned {member.mention} (`Case #{case.case_id}`) · `{reason}`"))
 
-    @bridge.bridge_command(aliases=["ub"], description="Unban a user by their ID.")
-    @bridge.bridge_option("user_id", str, description="User ID to unban")
+    @bridge.bridge_command(aliases=["ub"], description="Unban a user by ID or name.")
+    @bridge.bridge_option("user", str, description="User ID or username to unban")
     @bridge.bridge_option("reason", str, description="Reason", required=False, default="No reason provided")
     @bridge.guild_only()
     @bridge.has_permissions(ban_members=True)
     async def unban(
         self,
         ctx: bridge.BridgeContext,
-        user_id: str,
+        user: str,
         *,
         reason: str = "No reason provided",
     ):
-        clean_id = user_id.strip().strip("<@!>")
-        if not clean_id.isdigit():
-            return await ctx.respond(view=ui.err("Provide a valid user ID."), ephemeral=True)
+        clean_id = user.strip().strip("<@!>")
+        target_obj: discord.abc.Snowflake | None = None
 
-        uid = int(clean_id)
-        await ctx.guild.unban(discord.Object(id=uid), reason=f"{ctx.author}: {reason}")
+        if clean_id.isdigit():
+            target_obj = discord.Object(id=int(clean_id))
+        else:
+            bans = [entry.user async for entry in ctx.guild.bans(limit=500)]
+            target_obj = smart_match(
+                user,
+                bans,
+                keys=lambda u: [u.name, u.display_name, u.global_name or ""],
+                display=lambda u: f"`@{u.name}` (`{u.id}`)",
+                kind="banned user",
+            )
+            if target_obj is None:
+                return await ctx.respond(
+                    view=ui.err(f"No banned user matched `{user}`."),
+                    ephemeral=True,
+                )
+
+        uid = target_obj.id
+        await ctx.guild.unban(target_obj, reason=f"{ctx.author}: {reason}")
         case = await self._record_case(ctx, "unban", uid, reason)
         await ctx.respond(view=ui.ok(f"Unbanned <@{uid}> (`Case #{case.case_id}`)."))
 
@@ -244,9 +275,15 @@ class Moderation(commands.Cog):
         case = await self._record_case(ctx, "kick", member.id, reason)
         await ctx.respond(view=ui.ok(f"Kicked {member.mention} (`Case #{case.case_id}`) · `{reason}`"))
 
-    @bridge.bridge_command(aliases=["mute", "to"], description="Timeout a member (e.g. 10d20m4s, 2h, 1w).")
+    @bridge.bridge_command(aliases=["mute", "to"], description="Timeout a member (default 5m, e.g. 10d20m4s).")
     @bridge.bridge_option("member", discord.Member, description="Member to timeout")
-    @bridge.bridge_option("duration", str, description="Duration (e.g. 10d20m4s, 1h30m, 2d)")
+    @bridge.bridge_option(
+        "duration",
+        str,
+        description="Duration (default 5m, e.g. 10d20m4s, 2h)",
+        required=False,
+        default="5m",
+    )
     @bridge.bridge_option("reason", str, description="Reason", required=False, default="No reason provided")
     @bridge.guild_only()
     @bridge.has_permissions(moderate_members=True)
@@ -254,17 +291,24 @@ class Moderation(commands.Cog):
         self,
         ctx: bridge.BridgeContext,
         member: discord.Member,
-        duration: str,
+        duration: str = "5m",
         *,
         reason: str = "No reason provided",
     ):
         if err := _check_target(ctx, member):
             return await ctx.respond(view=ui.err(err), ephemeral=True)
 
+        is_slash = isinstance(ctx, bridge.BridgeApplicationContext)
         try:
             delta = parse_duration(duration, min_seconds=5, max_seconds=MAX_TIMEOUT_SECONDS)
         except ValueError as err:
-            return await ctx.respond(view=ui.err(str(err)), ephemeral=True)
+            # In prefix mode, if the token after member has no digits (e.g. `,timeout aiko spamming`),
+            # treat it as the reason with default 5m timeout
+            if not is_slash and not any(ch.isdigit() for ch in duration):
+                reason = f"{duration} {reason}".strip() if reason != "No reason provided" else duration
+                delta = parse_duration("5m", min_seconds=5, max_seconds=MAX_TIMEOUT_SECONDS)
+            else:
+                return await ctx.respond(view=ui.err(str(err)), ephemeral=True)
 
         pretty = format_duration(delta)
         await member.timeout_for(delta, reason=f"{ctx.author}: {reason}")

@@ -1,8 +1,10 @@
+import re
+
 import discord
 from discord.ext import bridge, commands
 
 from core import ui
-from core.parsers import smart_match
+from core.parsers import SmartMember, smart_match
 from core.time import format_duration, parse_duration
 from modules.mod._store import get_mod_store
 from modules.mod._views import (
@@ -19,6 +21,125 @@ from modules.mod._views import (
 
 MAX_TIMEOUT_SECONDS = 28 * 86400
 MAX_SLOWMODE_SECONDS = 6 * 3600
+
+_URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+_INVITE_RE = re.compile(r"(?:discord\.gg|discord\.com/invite|discordapp\.com/invite)/\S+", re.IGNORECASE)
+_IMG_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp")
+
+_PURGE_CHOICES = [
+    "bots",
+    "humans",
+    "links",
+    "invites",
+    "images",
+    "files",
+    "embeds",
+    "mentions",
+    "pinned",
+]
+
+
+async def _autocomplete_purge(ctx: discord.AutocompleteContext) -> list[str]:
+    q = (ctx.value or "").lower()
+    return [c for c in _PURGE_CHOICES if q in c][:25]
+
+
+def _tokenize_purge_filter(raw: str) -> list[tuple[str, bool]]:
+    """Split filter string into (token, was_quoted) pairs so quoted text is always treated as word match."""
+    tokens: list[tuple[str, bool]] = []
+    # Match either "quoted phrase" / 'quoted phrase' or unquoted token
+    for match in re.finditer(r'"([^"]+)"|\'([^\']+)\'|(\S+)', raw):
+        if match.group(1) is not None:
+            tokens.append((match.group(1), True))
+        elif match.group(2) is not None:
+            tokens.append((match.group(2), True))
+        else:
+            tokens.append((match.group(3), False))
+    return tokens
+
+
+async def _build_purge_predicate(
+    ctx: bridge.BridgeContext,
+    *,
+    raw_filter: str | None,
+    member: discord.Member | None,
+    contains: str | None,
+):
+    """Build (predicate, description_list, target_member, include_pinned) from smart purge filters."""
+    predicates: list = []
+    labels: list[str] = []
+    target_member = member
+    include_pinned = False
+
+    if member is not None:
+        mid = member.id
+        predicates.append(lambda m, mid=mid: m.author.id == mid)
+        labels.append(f"from {member.mention}")
+
+    if contains:
+        needle = contains.strip().lower()
+        if needle:
+            predicates.append(lambda m, n=needle: n in (m.content or "").lower())
+            labels.append(f'containing `"{contains.strip()}"`')
+
+    if raw_filter:
+        for tok, quoted in _tokenize_purge_filter(raw_filter):
+            if quoted:
+                needle = tok.lower()
+                predicates.append(lambda m, n=needle: n in (m.content or "").lower())
+                labels.append(f'containing `"{tok}"`')
+                continue
+
+            low = tok.lower()
+            if low in ("bot", "bots"):
+                predicates.append(lambda m: m.author.bot)
+                labels.append("bots")
+            elif low in ("human", "humans", "user", "users"):
+                predicates.append(lambda m: not m.author.bot)
+                labels.append("humans")
+            elif low in ("link", "links", "url", "urls"):
+                predicates.append(lambda m: bool(_URL_RE.search(m.content or "")))
+                labels.append("links")
+            elif low in ("invite", "invites"):
+                predicates.append(lambda m: bool(_INVITE_RE.search(m.content or "")))
+                labels.append("invites")
+            elif low in ("image", "images", "img", "pics"):
+                predicates.append(
+                    lambda m: any(
+                        (a.content_type and a.content_type.startswith("image/"))
+                        or a.filename.lower().endswith(_IMG_EXTS)
+                        for a in m.attachments
+                    )
+                )
+                labels.append("images")
+            elif low in ("file", "files", "attachment", "attachments", "media"):
+                predicates.append(lambda m: bool(m.attachments))
+                labels.append("files")
+            elif low in ("embed", "embeds"):
+                predicates.append(lambda m: bool(m.embeds))
+                labels.append("embeds")
+            elif low in ("mention", "mentions", "ping", "pings"):
+                predicates.append(
+                    lambda m: bool(m.mentions or m.role_mentions or m.mention_everyone)
+                )
+                labels.append("mentions")
+            elif low in ("pin", "pinned", "pins"):
+                include_pinned = True
+                labels.append("including pinned")
+            else:
+                # Try smart member match first; if not a member, treat as plain word filter
+                try:
+                    found_member = await SmartMember().convert(ctx, tok)
+                    target_member = found_member
+                    mid = found_member.id
+                    predicates.append(lambda m, mid=mid: m.author.id == mid)
+                    labels.append(f"from {found_member.mention}")
+                except commands.MemberNotFound:
+                    needle = low
+                    predicates.append(lambda m, n=needle: n in (m.content or "").lower())
+                    labels.append(f'containing `"{tok}"`')
+
+    return predicates, labels, target_member, include_pinned
 
 
 def _check_target(ctx: bridge.BridgeContext, target: discord.Member) -> str | None:
@@ -484,19 +605,56 @@ class Moderation(commands.Cog):
         case = await self._record_case(ctx, "untimeout", member.id, reason, dm_sent=dm_sent)
         await ctx.respond(view=ui.ok(f"Removed timeout from {member.mention} (`Case #{case.case_id}`)."))
 
-    @bridge.bridge_command(aliases=["clear", "prune"], description="Bulk delete messages (1–100).")
-    @bridge.bridge_option("amount", int, description="Number of messages (1–100)")
-    @bridge.bridge_option("member", discord.Member, description="Only delete from this member", required=False, default=None)
+    @bridge.bridge_command(
+        aliases=["clear", "prune"],
+        description='Bulk delete messages (e.g. 20 bots, 20 "word", 20 @user links).',
+    )
+    @bridge.bridge_option("amount", int, description="Number of messages to delete (1–100)")
+    @bridge.bridge_option(
+        "filter",
+        str,
+        description='Filter: bots, humans, links, invites, images, files, embeds, mentions, @user, "word"',
+        required=False,
+        default=None,
+        autocomplete=_autocomplete_purge,
+    )
+    @bridge.bridge_option(
+        "member",
+        discord.Member,
+        description="Only delete messages from this member",
+        required=False,
+        default=None,
+    )
+    @bridge.bridge_option(
+        "contains",
+        str,
+        description="Only delete messages containing this text",
+        required=False,
+        default=None,
+    )
     @bridge.guild_only()
     @bridge.has_permissions(manage_messages=True)
     async def purge(
         self,
         ctx: bridge.BridgeContext,
         amount: int,
+        *,
+        filter: str | None = None,
         member: discord.Member | None = None,
+        contains: str | None = None,
     ):
         if not 1 <= amount <= 100:
-            return await ctx.respond(view=ui.err("Amount must be between `1` and `100`."), ephemeral=True)
+            return await ctx.respond(
+                view=ui.err("Amount must be between `1` and `100`."),
+                ephemeral=True,
+            )
+
+        predicates, labels, target_member, include_pinned = await _build_purge_predicate(
+            ctx,
+            raw_filter=filter,
+            member=member,
+            contains=contains,
+        )
 
         is_slash = isinstance(ctx, bridge.BridgeApplicationContext)
         preloaded: list[ProofAttachment] = []
@@ -509,27 +667,36 @@ class Moderation(commands.Cog):
             except discord.HTTPException:
                 pass
 
-        check = (lambda m: m.author.id == member.id) if member else None
-        deleted = await ctx.channel.purge(limit=amount, check=check)
-        who = f" from {member.mention}" if member else ""
+        matched = 0
+
+        def _check(m: discord.Message) -> bool:
+            nonlocal matched
+            if matched >= amount:
+                return False
+            if m.pinned and not include_pinned:
+                return False
+            if predicates and not all(fn(m) for fn in predicates):
+                return False
+            matched += 1
+            return True
+
+        scan_limit = min(amount * 5, 500) if predicates else amount
+        deleted = await ctx.channel.purge(limit=scan_limit, check=_check)
+        filter_str = f" ({', '.join(labels)})" if labels else ""
 
         case = await self._record_case(
             ctx,
             "purge",
-            member.id if member else None,
-            f"Purged {len(deleted)} message(s) in #{ctx.channel.name}",
+            target_member.id if target_member else None,
+            f"Purged {len(deleted)} message(s) in #{ctx.channel.name}{filter_str}",
             attachments=preloaded,
         )
 
+        summary = ui.ok(f"Deleted `{len(deleted)}` message(s){filter_str} (`Case #{case.case_id}`).")
         if is_slash:
-            await ctx.respond(
-                view=ui.ok(f"Deleted `{len(deleted)}` message(s){who} (`Case #{case.case_id}`)."),
-                ephemeral=True,
-            )
+            await ctx.respond(view=summary, ephemeral=True)
         else:
-            msg = await ctx.channel.send(
-                view=ui.ok(f"Deleted `{len(deleted)}` message(s){who} (`Case #{case.case_id}`).")
-            )
+            msg = await ctx.channel.send(view=summary)
             await msg.delete(delay=4)
 
     @bridge.bridge_command(aliases=["w"], description="Warn a member.")

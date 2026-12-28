@@ -154,7 +154,10 @@ class ErrorHandler(commands.Cog):
             try:
                 await ctx.reply(view=ui.err(msg), mention_author=False)
             except discord.HTTPException:
-                pass
+                try:
+                    await ctx.send(view=ui.err(msg))
+                except discord.HTTPException:
+                    pass
 
     @commands.Cog.listener()
     async def on_view_error(

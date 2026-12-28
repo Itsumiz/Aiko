@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 import discord
 from discord.ext import bridge, commands
 
-from core import ui
+from core import emoji, ui
 
 
 @dataclass(slots=True)
@@ -91,7 +91,7 @@ class Utility(commands.Cog):
             discord.ui.Container(
                 discord.ui.Section(
                     discord.ui.TextDisplay(
-                        f"### {target.display_name}\n"
+                        f"### {emoji.get('user')} {target.display_name}\n"
                         f"{target.mention} · `@{target.name}`\n"
                         f"-# ID {target.id}"
                     ),
@@ -122,7 +122,7 @@ class Utility(commands.Cog):
         roles = max(0, len(g.roles) - 1)
 
         header = discord.ui.TextDisplay(
-            f"### {g.name}\n"
+            f"### {emoji.get('server')} {g.name}\n"
             f"Owner <@{g.owner_id}> · Created {created}\n"
             f"-# ID {g.id}"
         )
@@ -211,7 +211,7 @@ class Utility(commands.Cog):
 
         item = bucket[index - 1]
         embed = discord.Embed(
-            description=item.content or "*no text*",
+            description=f"{emoji.get('snipe')} {item.content or '*no text*'}",
             color=ui.ACCENT,
             timestamp=datetime.fromtimestamp(item.deleted_at, tz=UTC),
         )

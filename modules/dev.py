@@ -25,23 +25,26 @@ class ModulesView(ui.PersistentView):
         active = set(self.bot.loader.loaded)
         discovered = self.bot.loader.discover()
         lines = [
-            f"{'🟢' if name in active else '⚪'} `{name.replace('.', '/')}.py`"
+            f"{emoji.get('on') if name in active else emoji.get('off')} `{name.replace('.', '/')}.py`"
             for name in discovered
         ]
         status = self.state.get("status")
 
         reload_btn = discord.ui.Button(
             label="Reload All",
+            emoji=emoji.obj("refresh"),
             style=discord.ButtonStyle.primary,
             custom_id="aiko:dev:reload_all",
         )
         sync_btn = discord.ui.Button(
             label="Sync",
+            emoji=emoji.obj("sync"),
             style=discord.ButtonStyle.secondary,
             custom_id="aiko:dev:sync",
         )
         refresh_btn = discord.ui.Button(
             label="Refresh",
+            emoji=emoji.obj("refresh"),
             style=discord.ButtonStyle.secondary,
             custom_id="aiko:dev:refresh",
         )
@@ -55,7 +58,7 @@ class ModulesView(ui.PersistentView):
         self.add_item(
             discord.ui.Container(
                 discord.ui.TextDisplay(
-                    f"### Modules ({len(active)}/{len(discovered)})\n{body}{footer}"
+                    f"### {emoji.get('dev')} Modules ({len(active)}/{len(discovered)})\n{body}{footer}"
                 ),
                 discord.ui.ActionRow(reload_btn, sync_btn, refresh_btn),
                 color=ui.ACCENT,

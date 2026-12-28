@@ -1,7 +1,7 @@
 import discord
 from discord.ext import bridge, commands
 
-from core import ui
+from core import emoji, ui
 from core.db import MAX_PREFIX_LEN
 
 
@@ -52,6 +52,7 @@ class PrefixView(ui.PersistentView):
 
         add_btn = discord.ui.Button(
             label="Add",
+            emoji=emoji.obj("add"),
             style=discord.ButtonStyle.primary,
             custom_id="aiko:prefix:add",
         )
@@ -62,6 +63,7 @@ class PrefixView(ui.PersistentView):
         )
         refresh_btn = discord.ui.Button(
             label="Refresh",
+            emoji=emoji.obj("refresh"),
             style=discord.ButtonStyle.secondary,
             custom_id="aiko:prefix:refresh",
         )
@@ -72,7 +74,7 @@ class PrefixView(ui.PersistentView):
         self.add_item(
             discord.ui.Container(
                 discord.ui.TextDisplay(
-                    f"### Server Prefixes\n"
+                    f"### {emoji.get('prefix')} Server Prefixes\n"
                     f"{formatted}\n"
                     f"-# Mentioning the bot always works"
                 ),

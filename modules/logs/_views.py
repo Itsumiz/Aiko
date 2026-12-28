@@ -1,6 +1,6 @@
 import discord
 
-from core import ui
+from core import emoji, ui
 from modules.logs._store import LOG_EVENTS, get_log_store
 
 
@@ -13,7 +13,7 @@ class LogSetupView(ui.PersistentView):
 
         ch_text = f"<#{cfg.channel_id}>" if cfg.channel_id else "*disabled*"
         status_line = "  ".join(
-            f"{'🟢' if k in cfg.enabled else '⚪'} {label}"
+            f"{emoji.get('on') if k in cfg.enabled else emoji.get('off')} {label}"
             for k, label in LOG_EVENTS.items()
         )
 
@@ -47,7 +47,7 @@ class LogSetupView(ui.PersistentView):
         self.add_item(
             discord.ui.Container(
                 discord.ui.TextDisplay(
-                    f"### Server Logs\n"
+                    f"### {emoji.get('logs')} Server Logs\n"
                     f"**Channel** {ch_text}\n"
                     f"{status_line}"
                 ),

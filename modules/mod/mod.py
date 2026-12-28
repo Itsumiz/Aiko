@@ -3,7 +3,7 @@ import re
 import discord
 from discord.ext import bridge, commands
 
-from core import ui
+from core import emoji, ui
 from core.parsers import SmartMember, smart_match
 from core.time import format_duration, parse_duration
 from modules.mod._store import get_mod_store
@@ -286,9 +286,9 @@ class Moderation(commands.Cog):
             target = f"<@{c.target_id}>" if c.target_id else "channel"
             dur = f" (`{c.duration}`)" if c.duration else ""
             reason = c.reason if len(c.reason) <= 60 else f"{c.reason[:59]}…"
-            lines.append(f"`#{c.case_id}` **{label}** {target}{dur} · {reason}")
+            lines.append(f"{emoji.get(c.action)} `#{c.case_id}` **{label}** {target}{dur} · {reason}")
 
-        title = f"Cases · {member.display_name}" if member else "Recent Cases"
+        title = f"{emoji.get('mod')} Cases · {member.display_name}" if member else f"{emoji.get('mod')} Recent Cases"
         await ctx.respond(
             view=ui.card(
                 title,

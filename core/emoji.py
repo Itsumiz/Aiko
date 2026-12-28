@@ -3,31 +3,107 @@ import discord
 # Clean ASCII / minimal symbol fallbacks when a custom bot emoji isn't available
 FALLBACKS: dict[str, str] = {
     "ok": "✓",
-    "warn": "○",
+    "warn": "!",
     "err": "✗",
+    "on": "[+]",
+    "off": "[-]",
     "info": "•",
     "dot": "·",
-    "star": "✦",
+    "star": "*",
+    "sparkles": "*",
+    "overview": "*",
     "loading": "...",
+    "ping": "[PING]",
+    "dev": "[DEV]",
+    "help": "[HELP]",
+    "logs": "[LOGS]",
+    "mod": "[MOD]",
+    "prefix": "[PREFIX]",
+    "roles": "[ROLES]",
+    "tags": "[TAGS]",
+    "tickets": "[TICKET]",
+    "utility": "[UTIL]",
     "ban": "[BAN]",
+    "unban": "[UNBAN]",
     "kick": "[KICK]",
     "timeout": "[MUTE]",
+    "untimeout": "[UNMUTE]",
+    "purge": "[PURGE]",
+    "slowmode": "[SLOW]",
     "lock": "[LOCK]",
     "unlock": "[UNLOCK]",
     "ticket": "[TICKET]",
     "tag": "[TAG]",
     "role": "[ROLE]",
     "log": "[LOG]",
-    "mod": "[MOD]",
+    "proof": "[PROOF]",
+    "snipe": "[SNIPE]",
+    "user": "[USER]",
+    "server": "[SERVER]",
+    "settings": "[SETUP]",
+    "message": "[MSG]",
+    "edit": "[EDIT]",
+    "join": "[+]",
+    "leave": "[-]",
+    "voice": "[VOICE]",
+    "channel": "#",
+    "branch_mid": "|-",
+    "branch_end": "`-",
+    "branch_line": "|",
     "prev": "◀",
     "next": "▶",
     "close": "✕",
 }
 
 _ALIASES: dict[str, tuple[str, ...]] = {
-    "ok": ("ok", "check", "yes", "success", "tick"),
-    "warn": ("warn", "warning", "alert", "caution"),
-    "err": ("err", "error", "cross", "no", "fail", "x"),
+    "ok": ("check", "circlecheck", "ok", "yes", "success"),
+    "warn": ("warning", "warn", "alert"),
+    "err": ("cross", "circlex", "x_", "err", "error", "fail"),
+    "on": ("circlecheck", "check"),
+    "off": ("circlex", "x_"),
+    "overview": ("sparkles", "star", "layoutgrid"),
+    "dev": ("terminal", "code"),
+    "help": ("bookopen", "info"),
+    "info": ("activity", "info"),
+    "ping": ("zap", "activity"),
+    "logs": ("scrolltext", "filetext"),
+    "mod": ("shield", "gavel", "hammer"),
+    "prefix": ("hash", "slash"),
+    "roles": ("keyround", "users"),
+    "tags": ("bookmark", "pin"),
+    "tickets": ("ticket", "inbox"),
+    "ticket": ("ticket", "inbox"),
+    "utility": ("wrench", "settings"),
+    "ban": ("ban", "gavel", "hammer"),
+    "unban": ("dooropen", "circlecheck"),
+    "kick": ("logout", "dooropen"),
+    "timeout": ("hourglass", "timer", "clock"),
+    "untimeout": ("volume2", "circlecheck"),
+    "purge": ("archive", "x_"),
+    "slowmode": ("timer", "clock"),
+    "lock": ("lock",),
+    "unlock": ("dooropen", "keyround"),
+    "proof": ("image", "filetext"),
+    "snipe": ("eyes", "eye"),
+    "user": ("user", "users"),
+    "server": ("server", "crown"),
+    "settings": ("settings", "wrench"),
+    "refresh": ("refreshcw",),
+    "add": ("plus",),
+    "edit": ("pencil", "squarepen"),
+    "send": ("send", "forward"),
+    "open": ("inbox", "ticket"),
+    "reopen": ("dooropen", "refreshcw"),
+    "transcript": ("filetext", "download"),
+    "delete": ("archive", "x_"),
+    "close": ("x_", "circlex"),
+    "sync": ("upload", "refreshcw"),
+    "message": ("messagesquare",),
+    "join": ("dooropen",),
+    "leave": ("logout",),
+    "voice": ("volume2", "mic"),
+    "channel": ("hash",),
+    "loading": ("loading", "loadercircle"),
 }
 
 _app_cache: dict[str, discord.AppEmoji] = {}
@@ -68,7 +144,7 @@ def _lookup_candidates(name: str) -> tuple[str, ...]:
     low = name.strip().lower()
     extra = _ALIASES.get(low, ())
     seen: list[str] = []
-    for cand in (low, f"aiko_{low}", *extra, *(f"aiko_{a}" for a in extra)):
+    for cand in (*extra, low, f"aiko_{low}", *(f"aiko_{a}" for a in extra)):
         if cand not in seen:
             seen.append(cand)
     return tuple(seen)
@@ -80,22 +156,19 @@ def obj(
     guild: discord.Guild | None = None,
     channel: discord.abc.GuildChannel | None = None,
 ) -> discord.AppEmoji | discord.Emoji | None:
-    """Return the custom Emoji object if available & usable, else None."""
+    """Return the custom Emoji object if available & usable, else None (safe for Button/SelectOption)."""
     candidates = _lookup_candidates(name)
 
-    # 1. Application emojis work everywhere (all servers & DMs, no external emoji perm needed)
     for key in candidates:
         if key in _app_cache:
             return _app_cache[key]
 
-    # 2. Same-guild custom emojis (always usable in that guild)
     if guild is not None:
         by_name = {e.name.lower(): e for e in guild.emojis if e.available}
         for key in candidates:
             if key in by_name:
                 return by_name[key]
 
-    # 3. Other guilds' emojis (only if bot can use external emojis in the target channel)
     can_external = True
     if channel is not None and guild is not None and guild.me is not None:
         can_external = channel.permissions_for(guild.me).use_external_emojis
@@ -116,7 +189,7 @@ def get(
     guild: discord.Guild | None = None,
     channel: discord.abc.GuildChannel | None = None,
 ) -> str:
-    """Return '<:name:id>' if the custom emoji is available, otherwise an ASCII/text fallback."""
+    """Return '<:name:id>' / '<a:name:id>' if available, otherwise an ASCII/text fallback."""
     found = obj(name, guild=guild, channel=channel)
     if found is not None:
         return str(found)

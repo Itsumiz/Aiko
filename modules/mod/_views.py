@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 
 import discord
 
-from core import ui
+from core import emoji, ui
 from modules.logs._store import get_log_store
 from modules.mod._store import ModCase, get_mod_store
 
@@ -201,7 +201,10 @@ def build_case_embeds(
         else None
     )
 
-    embed = discord.Embed(title=f"{label} · Case #{case.case_id}", color=color)
+    embed = discord.Embed(
+        title=f"{emoji.get(case.action, '')} {label} · Case #{case.case_id}".strip(),
+        color=color,
+    )
 
     # Clearly labeled target profile at top (avatar belongs to the labeled person)
     if target:
@@ -339,7 +342,7 @@ class ModLogSetupView(ui.PersistentView):
         self.add_item(
             discord.ui.Container(
                 discord.ui.TextDisplay(
-                    f"### Mod Log\n"
+                    f"### {emoji.get('mod')} Mod Log\n"
                     f"**Channel** {ch_text}\n"
                     f"-# Every ban, kick, timeout, warn, and purge logs here with full profiles & proof"
                 ),
@@ -364,7 +367,16 @@ class ModLogSetupView(ui.PersistentView):
         await self.renew(interaction, guild_id=interaction.guild_id)
 
 
-_CHALLENGE_EMOJIS = ("🔨", "🛡️", "⚡", "🔥", "🎯", "❄️", "🌙", "💎")
+_CHALLENGE_SLOTS = (
+    ("shield", "Shield"),
+    ("ban", "Ban"),
+    ("ping", "Zap"),
+    ("star", "Star"),
+    ("bell", "Bell"),
+    ("snipe", "Eyes"),
+    ("party", "Party"),
+    ("tickets", "Ticket"),
+)
 
 
 class BanCodeModal(discord.ui.DesignerModal):
@@ -426,14 +438,19 @@ class BanConfirmView(discord.ui.DesignerView):
         cancel_btn.callback = self._on_cancel
 
         if kind == "emoji":
-            picked = random.sample(_CHALLENGE_EMOJIS, 4)
-            answer = picked[0]
+            picked = random.sample(_CHALLENGE_SLOTS, 4)
+            ans_key, ans_name = picked[0]
             random.shuffle(picked)
-            prompt = f"Click **{answer}** to confirm banning {self.target.mention}."
+            prompt = f"Click **{emoji.get(ans_key, ans_name)} {ans_name}** to confirm banning {self.target.mention}."
             buttons = []
-            for icon in picked:
-                btn = discord.ui.Button(label=icon, style=discord.ButtonStyle.secondary)
-                btn.callback = self._make_choice_cb(icon == answer)
+            for key, label in picked:
+                em = emoji.obj(key)
+                btn = discord.ui.Button(
+                    label=None if em else label,
+                    emoji=em,
+                    style=discord.ButtonStyle.secondary,
+                )
+                btn.callback = self._make_choice_cb(key == ans_key)
                 buttons.append(btn)
             rows = [discord.ui.ActionRow(*buttons), discord.ui.ActionRow(cancel_btn)]
 
@@ -473,7 +490,7 @@ class BanConfirmView(discord.ui.DesignerView):
         self.add_item(
             discord.ui.Container(
                 discord.ui.TextDisplay(
-                    f"### Confirm Ban\n"
+                    f"### {emoji.get('ban')} Confirm Ban\n"
                     f"Are you sure you want to ban {self.target.mention} (`{self.target}`)?\n"
                     f"**Reason** {self.reason}\n"
                     f"{prompt}\n"

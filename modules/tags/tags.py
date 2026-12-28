@@ -1,7 +1,7 @@
 import discord
 from discord.ext import bridge, commands
 
-from core import ui
+from core import emoji, ui
 from core.parsers import smart_match
 from modules.tags._store import TagRecord, get_tag_store
 from modules.tags._views import (
@@ -296,10 +296,10 @@ class Tags(commands.Cog):
             current = store.get_prefix(ctx.guild.id)
             if current:
                 return await ctx.respond(
-                    view=ui.notice(f"📌 Tag prefix is `{current}` (e.g. `{current}rules`).")
+                    view=ui.notice(f"{emoji.get('tags')} Tag prefix is `{current}` (e.g. `{current}rules`).")
                 )
             return await ctx.respond(
-                view=ui.notice("📌 No quick tag prefix set. Use `tag prefix .` to set one.")
+                view=ui.notice(f"{emoji.get('tags')} No quick tag prefix set. Use `tag prefix .` to set one.")
             )
 
         if value.strip().lower() in ("off", "none", "disable", "clear"):

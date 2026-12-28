@@ -1,6 +1,6 @@
 import discord
 
-from core import ui
+from core import emoji, ui
 from modules.tickets._store import TicketRecord, TicketStore, build_transcript
 
 
@@ -195,6 +195,7 @@ class TicketSetupView(ui.PersistentView):
         )
         post_btn = discord.ui.Button(
             label="Post Panel Here",
+            emoji=emoji.obj("send"),
             style=discord.ButtonStyle.primary,
             custom_id="aiko:ticket:setup:post",
         )
@@ -206,7 +207,7 @@ class TicketSetupView(ui.PersistentView):
         self.add_item(
             discord.ui.Container(
                 discord.ui.TextDisplay(
-                    f"### Ticket Setup\n"
+                    f"### {emoji.get('settings')} Ticket Setup\n"
                     f"**Category** {cat} · **Staff** {role}\n"
                     f"**Logs** {logs}"
                 ),
@@ -268,6 +269,7 @@ class TicketPanelView(ui.PersistentView):
 
         open_btn = discord.ui.Button(
             label="Open Ticket",
+            emoji=emoji.obj("open"),
             style=discord.ButtonStyle.primary,
             custom_id="aiko:ticket:open",
         )
@@ -275,7 +277,7 @@ class TicketPanelView(ui.PersistentView):
 
         self.add_item(
             discord.ui.Container(
-                discord.ui.TextDisplay(f"### {title}\n{description}"),
+                discord.ui.TextDisplay(f"### {emoji.get('tickets')} {title}\n{description}"),
                 discord.ui.ActionRow(open_btn),
                 color=ui.ACCENT,
             )
@@ -312,11 +314,13 @@ class TicketOpenView(ui.PersistentView):
         claim_label = "Unclaim" if (ticket and ticket.claimed_by) else "Claim"
         claim_btn = discord.ui.Button(
             label=claim_label,
+            emoji=emoji.obj("user"),
             style=discord.ButtonStyle.secondary,
             custom_id="aiko:ticket:claim",
         )
         close_btn = discord.ui.Button(
             label="Close",
+            emoji=emoji.obj("lock"),
             style=discord.ButtonStyle.danger,
             custom_id="aiko:ticket:close",
         )
@@ -326,7 +330,7 @@ class TicketOpenView(ui.PersistentView):
         self.add_item(
             discord.ui.Container(
                 discord.ui.TextDisplay(
-                    f"### {title}\n"
+                    f"### {emoji.get('tickets')} {title}\n"
                     f"Open · {owner}{staff_ping} · **Staff** {claimed}\n"
                     f"-# {reason}"
                 ),
@@ -399,16 +403,19 @@ class TicketClosedView(ui.PersistentView):
 
         reopen_btn = discord.ui.Button(
             label="Reopen",
+            emoji=emoji.obj("reopen"),
             style=discord.ButtonStyle.success,
             custom_id="aiko:ticket:reopen",
         )
         transcript_btn = discord.ui.Button(
             label="Transcript",
+            emoji=emoji.obj("transcript"),
             style=discord.ButtonStyle.secondary,
             custom_id="aiko:ticket:transcript",
         )
         delete_btn = discord.ui.Button(
             label="Delete",
+            emoji=emoji.obj("delete"),
             style=discord.ButtonStyle.danger,
             custom_id="aiko:ticket:delete",
         )
@@ -419,7 +426,7 @@ class TicketClosedView(ui.PersistentView):
         self.add_item(
             discord.ui.Container(
                 discord.ui.TextDisplay(
-                    f"### {title}\n"
+                    f"### {emoji.get('lock')} {title}\n"
                     f"Closed by {closer} · **Owner** {owner}"
                 ),
                 discord.ui.ActionRow(reopen_btn, transcript_btn, delete_btn),

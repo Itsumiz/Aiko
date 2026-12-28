@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import discord
 from discord.ext import bridge, commands
 
-from core import ui
+from core import emoji, ui
 
 ITEMS_PER_PAGE = 7
 
@@ -56,7 +56,6 @@ PERM_LABELS: dict[str, str] = {
 class CategoryMeta:
     key: str
     label: str
-    emoji: str
     summary: str
     commands: list[commands.Command]
 
@@ -68,7 +67,7 @@ class HelpEntry:
     permission: str = ""
 
 
-def _folder_for_command(cmd: commands.Command) -> tuple[str, str, str]:
+def _folder_for_command(cmd: commands.Command) -> tuple[str, str]:
     cog = cmd.cog
     mod = cog.__class__.__module__ if cog else "core"
     parts = mod.split(".")
@@ -79,8 +78,7 @@ def _folder_for_command(cmd: commands.Command) -> tuple[str, str, str]:
         folder = (cmd.cog_name or "general").lower()
 
     label = getattr(cog, "category", None) or folder.title()
-    emoji = getattr(cog, "emoji", None) or FOLDER_EMOJIS.get(folder, "✨")
-    return folder, label, emoji
+    return folder, label
 
 
 def _collect_categories(bot) -> dict[str, CategoryMeta]:
@@ -88,12 +86,11 @@ def _collect_categories(bot) -> dict[str, CategoryMeta]:
     for cmd in sorted(bot.commands, key=lambda c: c.name):
         if cmd.hidden:
             continue
-        key, label, emoji = _folder_for_command(cmd)
+        key, label = _folder_for_command(cmd)
         if key not in cats:
             cats[key] = CategoryMeta(
                 key=key,
                 label=label,
-                emoji=emoji,
                 summary=CATEGORY_DESCRIPTIONS.get(key, f"{label} commands"),
                 commands=[],
             )
@@ -322,7 +319,7 @@ class HelpView(ui.PersistentView):
         else:
             section = "overview"
             header_text = (
-                f"### Aiko Help\n"
+                f"### {emoji.get('overview')} Aiko Help\n"
                 f"Pick a category below to view commands."
             )
             avatar_url = self.bot.user.display_avatar.url if self.bot.user else None
@@ -345,7 +342,7 @@ class HelpView(ui.PersistentView):
             discord.SelectOption(
                 label="Overview",
                 value="overview",
-                emoji="✨",
+                emoji=emoji.obj("overview"),
                 description="All categories",
                 default=(section == "overview" and not target),
             )
@@ -356,7 +353,7 @@ class HelpView(ui.PersistentView):
                 discord.SelectOption(
                     label=cat.label,
                     value=cat.key,
-                    emoji=cat.emoji,
+                    emoji=emoji.obj(cat.key),
                     description=f"{count} command{'s' if count != 1 else ''}",
                     default=(section == cat.key and not target),
                 )
@@ -416,7 +413,7 @@ class HelpView(ui.PersistentView):
         prefix: str,
         all_prefixes: str,
     ) -> str:
-        lines = [f"{cat.emoji} **{cat.label}** — {cat.summary}" for cat in cats.values()]
+        lines = [f"{emoji.get(cat.key)} **{cat.label}** — {cat.summary}" for cat in cats.values()]
         lines.append(
             f"\n-# Use {all_prefixes} before any command · `{prefix}help <command>` for details"
         )
@@ -431,7 +428,7 @@ class HelpView(ui.PersistentView):
         prefix: str,
     ) -> str:
         page_tag = f" ({page + 1}/{total_pages})" if total_pages > 1 else ""
-        lines = [f"### {cat.emoji} {cat.label}{page_tag}"]
+        lines = [f"### {emoji.get(cat.key)} {cat.label}{page_tag}"]
 
         for entry in entries:
             perm = f" · *{entry.permission}*" if entry.permission else ""
@@ -441,7 +438,7 @@ class HelpView(ui.PersistentView):
         return "\n".join(lines)
 
     def _render_command(self, cmd: commands.Command, prefix: str) -> str:
-        _, label, emoji = _folder_for_command(cmd)
+        key, label = _folder_for_command(cmd)
         desc = cmd.description or cmd.help or "No description."
         perms = _perm_text(cmd, include_scope=True) or "Everyone"
         mode = "Slash & Prefix" if _is_hybrid(self.bot, cmd) else "Prefix only"
@@ -461,7 +458,7 @@ class HelpView(ui.PersistentView):
                 usage_str += f" (slash: `/{cmd.qualified_name} {mapped}`)"
 
         lines = [
-            f"### {emoji} `{prefix}{cmd.qualified_name}`",
+            f"### {emoji.get(key)} `{prefix}{cmd.qualified_name}`",
             desc,
             "",
             f"**Category** {label} · **Type** {kind}",

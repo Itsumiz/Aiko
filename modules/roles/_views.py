@@ -1,6 +1,6 @@
 import discord
 
-from core import ui
+from core import emoji, ui
 from modules.roles._store import get_role_store
 
 
@@ -57,11 +57,13 @@ class SelfRoleSetupView(ui.PersistentView):
         )
         edit_btn = discord.ui.Button(
             label="Edit Text",
+            emoji=emoji.obj("edit"),
             style=discord.ButtonStyle.secondary,
             custom_id="aiko:selfrole:setup:edit",
         )
         post_btn = discord.ui.Button(
             label="Post Panel Here",
+            emoji=emoji.obj("send"),
             style=discord.ButtonStyle.primary,
             custom_id="aiko:selfrole:setup:post",
             disabled=not draft.role_ids,
@@ -80,7 +82,7 @@ class SelfRoleSetupView(ui.PersistentView):
         self.add_item(
             discord.ui.Container(
                 discord.ui.TextDisplay(
-                    f"### Self-Role Builder\n"
+                    f"### {emoji.get('roles')} Self-Role Builder\n"
                     f"**Title** {draft.title}\n"
                     f"**Roles ({len(draft.role_ids)})** {roles_text}\n"
                     f"-# {draft.description}"
@@ -206,7 +208,7 @@ class SelfRolePanelView(ui.PersistentView):
 
         self.add_item(
             discord.ui.Container(
-                discord.ui.TextDisplay(f"### {title}\n{description}"),
+                discord.ui.TextDisplay(f"### {emoji.get('roles')} {title}\n{description}"),
                 discord.ui.ActionRow(select),
                 color=ui.ACCENT,
             )

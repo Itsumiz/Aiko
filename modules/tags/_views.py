@@ -2,7 +2,7 @@ import math
 
 import discord
 
-from core import ui
+from core import emoji, ui
 from modules.tags._store import (
     MAX_TAG_CONTENT,
     MAX_TAG_NAME,
@@ -170,7 +170,7 @@ class TagBrowserView(ui.PersistentView):
         chunk = tags[idx * TAGS_PER_PAGE : (idx + 1) * TAGS_PER_PAGE]
 
         px_label = f"`{tag_prefix}`" if tag_prefix else "*not set*"
-        lines = [f"### 📌 Tags ({len(tags)})"]
+        lines = [f"### {emoji.get('tags')} Tags ({len(tags)})"]
 
         if chunk:
             for t in chunk:
@@ -218,13 +218,14 @@ class TagBrowserView(ui.PersistentView):
             disabled=(idx >= total_pages - 1),
         )
         new_btn = discord.ui.Button(
-            label="+ New",
+            label="New",
+            emoji=emoji.obj("add"),
             style=discord.ButtonStyle.primary,
             custom_id="aiko:tag:new",
         )
         close_btn = discord.ui.Button(
-            label="✕",
-            style=discord.ButtonStyle.danger,
+            label="Close",
+            style=discord.ButtonStyle.secondary,
             custom_id="aiko:tag:close",
         )
 
@@ -328,27 +329,30 @@ class TagDetailView(ui.PersistentView):
             trigger = f"`{tag_prefix}{tag.name}` · " if tag_prefix else ""
             preview = tag.content if len(tag.content) <= 1200 else f"{tag.content[:1199]}…"
             body = (
-                f"### 📌 `{tag.name}`\n"
+                f"### {emoji.get('tags')} `{tag.name}`\n"
                 f"{preview}\n\n"
                 f"-# {trigger}Author <@{tag.author_id}> · `{tag.uses}` uses · Updated <t:{tag.updated_at}:R>"
             )
         else:
-            body = "### 📌 Tag\n*Tag not found.*"
+            body = f"### {emoji.get('tags')} Tag\n*Tag not found.*"
 
         send_btn = discord.ui.Button(
             label="Send",
+            emoji=emoji.obj("send"),
             style=discord.ButtonStyle.primary,
             custom_id="aiko:tag:send",
             disabled=(tag is None),
         )
         edit_btn = discord.ui.Button(
             label="Edit",
+            emoji=emoji.obj("edit"),
             style=discord.ButtonStyle.secondary,
             custom_id="aiko:tag:edit",
             disabled=(tag is None),
         )
         del_btn = discord.ui.Button(
             label="Delete",
+            emoji=emoji.obj("delete"),
             style=discord.ButtonStyle.danger,
             custom_id="aiko:tag:delete",
             disabled=(tag is None),
@@ -384,10 +388,11 @@ class TagDetailView(ui.PersistentView):
         if not name and interaction.message:
             for comp in _walk_raw_components(interaction.message.components):
                 content = getattr(comp, "content", None) or ""
-                if content.startswith("### 📌 `"):
-                    rest = content.removeprefix("### 📌 `")
-                    if "`" in rest:
-                        name = rest.split("`", 1)[0]
+                if content.startswith("### ") and "`" in content.splitlines()[0]:
+                    first = content.splitlines()[0]
+                    parts = first.split("`")
+                    if len(parts) >= 3 and parts[1]:
+                        name = parts[1]
                         break
         if not name or not interaction.guild_id:
             return None

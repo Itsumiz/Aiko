@@ -1,7 +1,7 @@
 import discord
 from discord.ext import bridge, commands
 
-from core import ui
+from core import emoji, ui
 from modules.logs._store import get_log_store, send_log
 from modules.logs._views import LogSetupView
 
@@ -74,7 +74,7 @@ class Logs(commands.Cog):
             self.bot,
             message.guild,
             "messages",
-            "🗑 Message Deleted",
+            f"{emoji.get('message')} Message Deleted",
             f"**Author** {message.author.mention}  ·  **Channel** {message.channel.mention}\n"
             f"{content}{attach}",
             color=ui.RED,
@@ -89,7 +89,7 @@ class Logs(commands.Cog):
             self.bot,
             before.guild,
             "messages",
-            "✏️ Message Edited",
+            f"{emoji.get('edit')} Message Edited",
             f"**Author** {before.author.mention}  ·  **Channel** {before.channel.mention}\n"
             f"**Before** {_clip(before.content or '*empty*', 250)}\n"
             f"**After** {_clip(after.content or '*empty*', 250)}",
@@ -106,7 +106,7 @@ class Logs(commands.Cog):
             self.bot,
             member.guild,
             "members",
-            "👋 Member Joined",
+            f"{emoji.get('join')} Member Joined",
             f"{member.mention} (`{member}`)\n"
             f"**Created** {created}  ·  **Members** `{member.guild.member_count}`",
             color=ui.GREEN,
@@ -123,7 +123,7 @@ class Logs(commands.Cog):
             self.bot,
             member.guild,
             "members",
-            "🚪 Member Left",
+            f"{emoji.get('leave')} Member Left",
             f"{member.mention} (`{member}`){role_str}",
             color=ui.RED,
             footer=f"ID {member.id}",
@@ -144,7 +144,7 @@ class Logs(commands.Cog):
             self.bot,
             after.guild,
             "members",
-            "🎭 Roles Updated",
+            f"{emoji.get('roles')} Roles Updated",
             "\n".join(parts),
             color=ui.ACCENT,
             footer=f"ID {after.id}",
@@ -160,11 +160,11 @@ class Logs(commands.Cog):
         if member.bot or before.channel == after.channel:
             return
         if before.channel is None and after.channel is not None:
-            title, body, color = "🔊 Voice Joined", f"{member.mention} → {after.channel.mention}", ui.GREEN
+            title, body, color = f"{emoji.get('voice')} Voice Joined", f"{member.mention} → {after.channel.mention}", ui.GREEN
         elif before.channel is not None and after.channel is None:
-            title, body, color = "🔇 Voice Left", f"{member.mention} ← {before.channel.mention}", ui.RED
+            title, body, color = f"{emoji.get('voice')} Voice Left", f"{member.mention} ← {before.channel.mention}", ui.RED
         else:
-            title = "🔀 Voice Moved"
+            title = f"{emoji.get('voice')} Voice Moved"
             body = f"{member.mention} · {before.channel.mention} → {after.channel.mention}"
             color = ui.ACCENT
         await send_log(self.bot, member.guild, "voice", title, body, color=color)
@@ -175,7 +175,7 @@ class Logs(commands.Cog):
             self.bot,
             channel.guild,
             "server",
-            "➕ Channel Created",
+            f"{emoji.get('channel')} Channel Created",
             f"{channel.mention} (`{channel.name}`)",
             color=ui.GREEN,
             footer=f"ID {channel.id}",
@@ -187,7 +187,7 @@ class Logs(commands.Cog):
             self.bot,
             channel.guild,
             "server",
-            "➖ Channel Deleted",
+            f"{emoji.get('channel')} Channel Deleted",
             f"`#{channel.name}`",
             color=ui.RED,
             footer=f"ID {channel.id}",
@@ -199,7 +199,7 @@ class Logs(commands.Cog):
             self.bot,
             role.guild,
             "server",
-            "➕ Role Created",
+            f"{emoji.get('roles')} Role Created",
             f"{role.mention} (`{role.name}`)",
             color=ui.GREEN,
             footer=f"ID {role.id}",
@@ -211,7 +211,7 @@ class Logs(commands.Cog):
             self.bot,
             role.guild,
             "server",
-            "➖ Role Deleted",
+            f"{emoji.get('roles')} Role Deleted",
             f"`@{role.name}`",
             color=ui.RED,
             footer=f"ID {role.id}",

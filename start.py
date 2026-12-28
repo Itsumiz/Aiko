@@ -32,6 +32,8 @@ def main() -> int:
         bot.run(config.TOKEN)
     except KeyboardInterrupt:
         console.info("offline")
+    finally:
+        bot.db.close()
     return 0
 
 

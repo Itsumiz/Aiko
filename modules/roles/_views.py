@@ -91,21 +91,8 @@ class SelfRoleSetupView(ui.PersistentView):
             )
         )
 
-    async def _guard(self, interaction: discord.Interaction) -> bool:
-        if (
-            interaction.guild_id
-            and isinstance(interaction.user, discord.Member)
-            and interaction.user.guild_permissions.manage_roles
-        ):
-            return True
-        await interaction.response.send_message(
-            view=ui.err("Missing permissions: `manage_roles`."),
-            ephemeral=True,
-        )
-        return False
-
     async def _on_roles(self, interaction: discord.Interaction) -> None:
-        if not await self._guard(interaction) or not interaction.guild:
+        if not await self.require_perm(interaction, "manage_roles") or not interaction.guild:
             return
         values = interaction.data.get("values", []) if interaction.data else []
         bot_top = interaction.guild.me.top_role
@@ -133,18 +120,18 @@ class SelfRoleSetupView(ui.PersistentView):
             )
 
     async def _on_edit(self, interaction: discord.Interaction) -> None:
-        if not await self._guard(interaction):
+        if not await self.require_perm(interaction, "manage_roles"):
             return
         await interaction.response.send_modal(SelfRoleEditModal(self.bot, interaction.guild_id))
 
     async def _on_clear(self, interaction: discord.Interaction) -> None:
-        if not await self._guard(interaction):
+        if not await self.require_perm(interaction, "manage_roles"):
             return
         get_role_store(self.bot).save_draft(interaction.guild_id, role_ids=[])
         await self.renew(interaction, guild_id=interaction.guild_id)
 
     async def _on_post(self, interaction: discord.Interaction) -> None:
-        if not await self._guard(interaction):
+        if not await self.require_perm(interaction, "manage_roles"):
             return
         if not isinstance(interaction.channel, discord.TextChannel):
             return

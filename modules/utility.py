@@ -28,6 +28,10 @@ class Utility(commands.Cog):
         self._snipes: dict[int, deque[SnipedMessage]] = {}
 
     @commands.Cog.listener()
+    async def on_guild_channel_delete(self, channel: discord.abc.GuildChannel):
+        self._snipes.pop(channel.id, None)
+
+    @commands.Cog.listener()
     async def on_message_delete(self, message: discord.Message):
         if not message.guild or message.author.bot:
             return

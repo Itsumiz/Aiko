@@ -44,6 +44,20 @@ class PersistentView(discord.ui.DesignerView):
         }
         self.bot.db.track_view(message.id, message.channel.id, self.view_key(), safe_state)
 
+    async def require_perm(self, interaction: discord.Interaction, perm: str) -> bool:
+        """Check a guild permission on the interacting member, sending an ephemeral error if missing."""
+        if (
+            interaction.guild_id
+            and isinstance(interaction.user, discord.Member)
+            and getattr(interaction.user.guild_permissions, perm, False)
+        ):
+            return True
+        await interaction.response.send_message(
+            view=err(f"Missing permissions: `{perm}`."),
+            ephemeral=True,
+        )
+        return False
+
     async def renew(self, interaction: discord.Interaction, **state) -> None:
         """Rebuild this view fresh and update the message in place."""
         merged = {**self.state, **state}
@@ -66,39 +80,51 @@ def register_views(bot) -> int:
 
 
 async def restore_views(bot) -> int:
-    """Register view handlers, restore tracked live messages, and refresh their UI."""
+    """Register view handlers, restore tracked live messages concurrently, and refresh their UI."""
     register_views(bot)
 
-    restored = 0
-    for message_id, channel_id, view_key, saved_state in bot.db.get_live_views():
+    rows = bot.db.get_live_views()
+    if not rows:
+        return 0
+
+    sem = asyncio.Semaphore(5)
+
+    async def _restore_one(
+        message_id: int,
+        channel_id: int,
+        view_key: str,
+        saved_state: dict,
+    ) -> int:
         cls = _REGISTRY.get(view_key)
         channel = bot.get_channel(channel_id)
         if cls is None or not isinstance(channel, discord.TextChannel):
             bot.db.untrack_view(message_id)
-            continue
+            return 0
 
-        try:
-            msg = await channel.fetch_message(message_id)
-        except discord.NotFound:
-            bot.db.untrack_view(message_id)
-            continue
-        except discord.HTTPException:
-            continue
+        async with sem:
+            try:
+                msg = await channel.fetch_message(message_id)
+            except discord.NotFound:
+                bot.db.untrack_view(message_id)
+                return 0
+            except discord.HTTPException:
+                return 0
 
-        state = {**saved_state, "channel_id": channel_id, "guild_id": channel.guild.id}
-        view = cls(bot, **state)
-        if not view.is_persistent():
-            continue
+            state = {**saved_state, "channel_id": channel_id, "guild_id": channel.guild.id}
+            view = cls(bot, **state)
+            if not view.is_persistent():
+                return 0
 
-        try:
-            await msg.edit(view=view)
-        except discord.HTTPException:
-            pass
+            try:
+                await msg.edit(view=view)
+            except discord.HTTPException:
+                pass
 
-        bot.add_view(view, message_id=message_id)
-        restored += 1
+            bot.add_view(view, message_id=message_id)
+            return 1
 
-    return restored
+    results = await asyncio.gather(*(_restore_one(*row) for row in rows))
+    return sum(results)
 
 
 def register_views_if_running(bot) -> int:

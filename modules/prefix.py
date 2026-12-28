@@ -81,28 +81,15 @@ class PrefixView(ui.PersistentView):
             )
         )
 
-    def _can_manage(self, interaction: discord.Interaction) -> bool:
-        return bool(
-            interaction.guild_id
-            and isinstance(interaction.user, discord.Member)
-            and interaction.user.guild_permissions.manage_guild
-        )
-
     async def _on_add(self, interaction: discord.Interaction) -> None:
-        if not self._can_manage(interaction):
-            return await interaction.response.send_message(
-                view=ui.err("Missing permissions: `manage_guild`."),
-                ephemeral=True,
-            )
+        if not await self.require_perm(interaction, "manage_guild"):
+            return
         modal = PrefixAddModal(self.bot, interaction.guild_id, interaction.message)
         await interaction.response.send_modal(modal)
 
     async def _on_reset(self, interaction: discord.Interaction) -> None:
-        if not self._can_manage(interaction):
-            return await interaction.response.send_message(
-                view=ui.err("Missing permissions: `manage_guild`."),
-                ephemeral=True,
-            )
+        if not await self.require_perm(interaction, "manage_guild"):
+            return
         self.bot.db.reset_prefixes(interaction.guild_id)
         await self.renew(interaction, guild_id=interaction.guild_id)
 

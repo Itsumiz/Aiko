@@ -75,6 +75,12 @@ class ModStore:
             self.conn.execute("ALTER TABLE mod_cases ADD COLUMN channel_id INTEGER")
         if "proof_url" not in cols:
             self.conn.execute("ALTER TABLE mod_cases ADD COLUMN proof_url TEXT")
+        self.conn.executescript(
+            """
+            CREATE INDEX IF NOT EXISTS idx_warnings_guild_user ON warnings (guild_id, user_id);
+            CREATE INDEX IF NOT EXISTS idx_mod_cases_guild_target ON mod_cases (guild_id, target_id);
+            """
+        )
         self.conn.commit()
 
     # --- Mod log config ---

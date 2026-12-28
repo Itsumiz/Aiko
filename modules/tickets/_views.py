@@ -219,21 +219,8 @@ class TicketSetupView(ui.PersistentView):
             )
         )
 
-    async def _guard(self, interaction: discord.Interaction) -> bool:
-        if (
-            interaction.guild_id
-            and isinstance(interaction.user, discord.Member)
-            and interaction.user.guild_permissions.manage_guild
-        ):
-            return True
-        await interaction.response.send_message(
-            view=ui.err("Missing permissions: `manage_guild`."),
-            ephemeral=True,
-        )
-        return False
-
     async def _on_category(self, interaction: discord.Interaction) -> None:
-        if not await self._guard(interaction):
+        if not await self.require_perm(interaction, "manage_guild"):
             return
         values = interaction.data.get("values", []) if interaction.data else []
         cat_id = int(values[0]) if values else None
@@ -241,7 +228,7 @@ class TicketSetupView(ui.PersistentView):
         await self.renew(interaction, guild_id=interaction.guild_id)
 
     async def _on_role(self, interaction: discord.Interaction) -> None:
-        if not await self._guard(interaction):
+        if not await self.require_perm(interaction, "manage_guild"):
             return
         values = interaction.data.get("values", []) if interaction.data else []
         role_id = int(values[0]) if values else None
@@ -249,7 +236,7 @@ class TicketSetupView(ui.PersistentView):
         await self.renew(interaction, guild_id=interaction.guild_id)
 
     async def _on_log(self, interaction: discord.Interaction) -> None:
-        if not await self._guard(interaction):
+        if not await self.require_perm(interaction, "manage_guild"):
             return
         values = interaction.data.get("values", []) if interaction.data else []
         log_id = int(values[0]) if values else None
@@ -257,7 +244,7 @@ class TicketSetupView(ui.PersistentView):
         await self.renew(interaction, guild_id=interaction.guild_id)
 
     async def _on_post(self, interaction: discord.Interaction) -> None:
-        if not await self._guard(interaction):
+        if not await self.require_perm(interaction, "manage_guild"):
             return
         if isinstance(interaction.channel, discord.TextChannel):
             view = TicketPanelView(self.bot)

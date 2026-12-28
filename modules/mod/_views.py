@@ -362,21 +362,8 @@ class ModLogSetupView(ui.PersistentView):
             )
         )
 
-    async def _guard(self, interaction: discord.Interaction) -> bool:
-        if (
-            interaction.guild_id
-            and isinstance(interaction.user, discord.Member)
-            and interaction.user.guild_permissions.manage_guild
-        ):
-            return True
-        await interaction.response.send_message(
-            view=ui.err("Missing permissions: `manage_guild`."),
-            ephemeral=True,
-        )
-        return False
-
     async def _on_select(self, interaction: discord.Interaction) -> None:
-        if not await self._guard(interaction):
+        if not await self.require_perm(interaction, "manage_guild"):
             return
         values = interaction.data.get("values", []) if interaction.data else []
         ch_id = int(values[0]) if values else None
@@ -384,7 +371,7 @@ class ModLogSetupView(ui.PersistentView):
         await self.renew(interaction, guild_id=interaction.guild_id)
 
     async def _on_disable(self, interaction: discord.Interaction) -> None:
-        if not await self._guard(interaction):
+        if not await self.require_perm(interaction, "manage_guild"):
             return
         get_mod_store(self.bot).set_modlog_channel(interaction.guild_id, None)
         await self.renew(interaction, guild_id=interaction.guild_id)

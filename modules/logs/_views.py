@@ -59,21 +59,8 @@ class LogSetupView(ui.PersistentView):
             )
         )
 
-    async def _guard(self, interaction: discord.Interaction) -> bool:
-        if (
-            interaction.guild_id
-            and isinstance(interaction.user, discord.Member)
-            and interaction.user.guild_permissions.manage_guild
-        ):
-            return True
-        await interaction.response.send_message(
-            view=ui.err("Missing permissions: `manage_guild`."),
-            ephemeral=True,
-        )
-        return False
-
     async def _on_channel(self, interaction: discord.Interaction) -> None:
-        if not await self._guard(interaction):
+        if not await self.require_perm(interaction, "manage_guild"):
             return
         values = interaction.data.get("values", []) if interaction.data else []
         ch_id = int(values[0]) if values else None
@@ -82,7 +69,7 @@ class LogSetupView(ui.PersistentView):
 
     def _make_toggle(self, event_key: str):
         async def _cb(interaction: discord.Interaction) -> None:
-            if not await self._guard(interaction):
+            if not await self.require_perm(interaction, "manage_guild"):
                 return
             get_log_store(self.bot).toggle_event(interaction.guild_id, event_key)
             await self.renew(interaction, guild_id=interaction.guild_id)
@@ -90,7 +77,7 @@ class LogSetupView(ui.PersistentView):
         return _cb
 
     async def _on_disable(self, interaction: discord.Interaction) -> None:
-        if not await self._guard(interaction):
+        if not await self.require_perm(interaction, "manage_guild"):
             return
         get_log_store(self.bot).set_channel(interaction.guild_id, None)
         await self.renew(interaction, guild_id=interaction.guild_id)

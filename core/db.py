@@ -15,6 +15,11 @@ class Database:
         self.path = path
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(self.path)
+        self._closed = False
+        self.conn.execute("PRAGMA journal_mode=WAL")
+        self.conn.execute("PRAGMA synchronous=NORMAL")
+        self.conn.execute("PRAGMA busy_timeout=5000")
+        self.conn.execute("PRAGMA foreign_keys=ON")
         self._prefixes: dict[int, list[str]] = {}
         self._init_schema()
         self._load_cache()
@@ -158,4 +163,11 @@ class Database:
         return result
 
     def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except sqlite3.Error:
+            pass
         self.conn.close()

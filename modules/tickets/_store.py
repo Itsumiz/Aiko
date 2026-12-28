@@ -51,6 +51,8 @@ class TicketStore:
                 closed_by  INTEGER,
                 status     TEXT NOT NULL DEFAULT 'open'
             );
+            CREATE INDEX IF NOT EXISTS idx_tickets_guild_owner_status
+                ON tickets (guild_id, owner_id, status);
             """
         )
         self.conn.commit()

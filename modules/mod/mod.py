@@ -1,26 +1,18 @@
-import re
-from datetime import timedelta
-
 import discord
 from discord.ext import bridge, commands
 
 from core import ui
-from modules.logs._store import send_log
+from core.time import format_duration, parse_duration
 from modules.mod._store import get_mod_store
+from modules.mod._views import (
+    ACTION_STYLE,
+    ModLogSetupView,
+    dispatch_case_log,
+    refresh_case_log,
+    render_case_card,
+)
 
-_DURATION_RE = re.compile(r"(\d+)\s*([smhdw])", re.IGNORECASE)
-_UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
 MAX_TIMEOUT_SECONDS = 28 * 86400
-
-
-def _parse_duration(raw: str) -> timedelta:
-    matches = _DURATION_RE.findall(raw.strip())
-    if not matches:
-        raise ValueError("Invalid duration. Use e.g. `10m`, `2h`, `1d`, `1h30m`.")
-    total = sum(int(val) * _UNITS[unit.lower()] for val, unit in matches)
-    if total < 5 or total > MAX_TIMEOUT_SECONDS:
-        raise ValueError("Duration must be between `5s` and `28d`.")
-    return timedelta(seconds=total)
 
 
 def _check_target(ctx: bridge.BridgeContext, target: discord.Member) -> str | None:
@@ -45,6 +37,138 @@ class Moderation(commands.Cog):
         self.bot = bot
         get_mod_store(bot)
 
+    async def _record_case(
+        self,
+        ctx: bridge.BridgeContext,
+        action: str,
+        target_id: int | None,
+        reason: str,
+        *,
+        duration: str | None = None,
+    ):
+        case = get_mod_store(self.bot).create_case(
+            guild_id=ctx.guild.id,
+            action=action,
+            target_id=target_id,
+            mod_id=ctx.author.id,
+            reason=reason,
+            duration=duration,
+        )
+        await dispatch_case_log(self.bot, ctx.guild, case)
+        return case
+
+    # --- Mod log setup ---
+
+    @bridge.bridge_group(
+        name="modlog",
+        aliases=["ml"],
+        description="Configure dedicated moderation log channel.",
+        invoke_without_command=True,
+    )
+    @bridge.map_to("setup", description="Interactive mod-log setup panel.")
+    @bridge.guild_only()
+    @bridge.has_permissions(manage_guild=True)
+    async def modlog(self, ctx: bridge.BridgeContext):
+        await ctx.respond(view=ModLogSetupView(self.bot, guild_id=ctx.guild.id), ephemeral=True)
+
+    @modlog.command(name="channel", aliases=["set"], description="Set the mod-log channel.")
+    @bridge.bridge_option("channel", discord.TextChannel, description="Mod-log channel")
+    @bridge.guild_only()
+    @bridge.has_permissions(manage_guild=True)
+    async def modlog_channel(self, ctx: bridge.BridgeContext, channel: discord.TextChannel):
+        get_mod_store(self.bot).set_modlog_channel(ctx.guild.id, channel.id)
+        await ctx.respond(view=ui.ok(f"Mod log channel set to {channel.mention}."), ephemeral=True)
+
+    @modlog.command(name="disable", aliases=["off"], description="Disable dedicated mod-log channel.")
+    @bridge.guild_only()
+    @bridge.has_permissions(manage_guild=True)
+    async def modlog_disable(self, ctx: bridge.BridgeContext):
+        get_mod_store(self.bot).set_modlog_channel(ctx.guild.id, None)
+        await ctx.respond(view=ui.warn("Dedicated mod log disabled."), ephemeral=True)
+
+    # --- Case management ---
+
+    @bridge.bridge_group(
+        name="case",
+        aliases=["c", "cases"],
+        description="View, search, edit, or delete moderation cases.",
+        invoke_without_command=True,
+    )
+    @bridge.map_to("view", description="View a moderation case by number.")
+    @bridge.bridge_option("number", int, description="Case number", required=False, default=None)
+    @bridge.guild_only()
+    @bridge.has_permissions(moderate_members=True)
+    async def case(self, ctx: bridge.BridgeContext, number: int | None = None):
+        if number is None:
+            return await self._send_case_list(ctx, None)
+        record = get_mod_store(self.bot).get_case(ctx.guild.id, number)
+        if not record:
+            return await ctx.respond(view=ui.err(f"Case `#{number}` not found."), ephemeral=True)
+        await ctx.respond(view=render_case_card(record, include_jump=True))
+
+    async def _send_case_list(
+        self,
+        ctx: bridge.BridgeContext,
+        member: discord.Member | None,
+    ) -> None:
+        cases = get_mod_store(self.bot).list_cases(
+            ctx.guild.id,
+            target_id=member.id if member else None,
+            limit=15,
+        )
+        if not cases:
+            who = f" for {member.mention}" if member else ""
+            return await ctx.respond(view=ui.notice(f"No moderation cases found{who}."))
+
+        lines = []
+        for c in cases:
+            icon = ACTION_STYLE.get(c.action, ("✦", ui.ACCENT))[0].split()[0]
+            target = f"<@{c.target_id}>" if c.target_id else "channel"
+            dur = f" (`{c.duration}`)" if c.duration else ""
+            reason = c.reason if len(c.reason) <= 60 else f"{c.reason[:59]}…"
+            lines.append(f"`#{c.case_id}` {icon} **{c.action}** {target}{dur} · {reason}")
+
+        title = f"✦ Cases · {member.display_name}" if member else "✦ Recent Cases"
+        await ctx.respond(
+            view=ui.card(
+                title,
+                "\n".join(lines),
+                color=ui.ACCENT,
+                footer="Use case <number> for details or case reason <number> <text>",
+            )
+        )
+
+    @case.command(name="list", aliases=["ls", "recent"], description="List recent moderation cases.")
+    @bridge.bridge_option("member", discord.Member, description="Filter by member", required=False, default=None)
+    @bridge.guild_only()
+    @bridge.has_permissions(moderate_members=True)
+    async def case_list(self, ctx: bridge.BridgeContext, member: discord.Member | None = None):
+        await self._send_case_list(ctx, member)
+
+    @case.command(name="reason", aliases=["edit"], description="Update the reason on a moderation case.")
+    @bridge.bridge_option("number", int, description="Case number")
+    @bridge.bridge_option("reason", str, description="New reason")
+    @bridge.guild_only()
+    @bridge.has_permissions(moderate_members=True)
+    async def case_reason(self, ctx: bridge.BridgeContext, number: int, *, reason: str):
+        updated = get_mod_store(self.bot).update_case_reason(ctx.guild.id, number, reason.strip())
+        if not updated:
+            return await ctx.respond(view=ui.err(f"Case `#{number}` not found."), ephemeral=True)
+        await refresh_case_log(ctx.guild, updated)
+        await ctx.respond(view=ui.ok(f"Updated Case `#{number}` · `{updated.reason}`"))
+
+    @case.command(name="delete", aliases=["rm", "del"], description="Delete a moderation case.")
+    @bridge.bridge_option("number", int, description="Case number")
+    @bridge.guild_only()
+    @bridge.has_permissions(manage_guild=True)
+    async def case_delete(self, ctx: bridge.BridgeContext, number: int):
+        removed = get_mod_store(self.bot).delete_case(ctx.guild.id, number)
+        if not removed:
+            return await ctx.respond(view=ui.err(f"Case `#{number}` not found."), ephemeral=True)
+        await ctx.respond(view=ui.ok(f"Deleted Case `#{number}`."))
+
+    # --- Moderation actions ---
+
     @bridge.bridge_command(aliases=["b"], description="Ban a member from the server.")
     @bridge.bridge_option("member", discord.Member, description="Member to ban")
     @bridge.bridge_option("reason", str, description="Reason", required=False, default="No reason provided")
@@ -61,18 +185,8 @@ class Moderation(commands.Cog):
             return await ctx.respond(view=ui.err(err), ephemeral=True)
 
         await member.ban(reason=f"{ctx.author}: {reason}")
-        await ctx.respond(view=ui.ok(f"Banned {member.mention} · `{reason}`"))
-        await send_log(
-            self.bot,
-            ctx.guild,
-            "mod",
-            "🔨 Member Banned",
-            f"**User** {member.mention} (`{member}`)\n"
-            f"**Mod** {ctx.author.mention}\n"
-            f"**Reason** {reason}",
-            color=ui.RED,
-            footer=f"ID {member.id}",
-        )
+        case = await self._record_case(ctx, "ban", member.id, reason)
+        await ctx.respond(view=ui.ok(f"Banned {member.mention} (`Case #{case.case_id}`) · `{reason}`"))
 
     @bridge.bridge_command(aliases=["ub"], description="Unban a user by their ID.")
     @bridge.bridge_option("user_id", str, description="User ID to unban")
@@ -90,19 +204,10 @@ class Moderation(commands.Cog):
         if not clean_id.isdigit():
             return await ctx.respond(view=ui.err("Provide a valid user ID."), ephemeral=True)
 
-        user = discord.Object(id=int(clean_id))
-        await ctx.guild.unban(user, reason=f"{ctx.author}: {reason}")
-        await ctx.respond(view=ui.ok(f"Unbanned `<@{clean_id}>`."))
-        await send_log(
-            self.bot,
-            ctx.guild,
-            "mod",
-            "🔓 Member Unbanned",
-            f"**User** <@{clean_id}> (`{clean_id}`)\n"
-            f"**Mod** {ctx.author.mention}\n"
-            f"**Reason** {reason}",
-            color=ui.GREEN,
-        )
+        uid = int(clean_id)
+        await ctx.guild.unban(discord.Object(id=uid), reason=f"{ctx.author}: {reason}")
+        case = await self._record_case(ctx, "unban", uid, reason)
+        await ctx.respond(view=ui.ok(f"Unbanned <@{uid}> (`Case #{case.case_id}`)."))
 
     @bridge.bridge_command(aliases=["k"], description="Kick a member from the server.")
     @bridge.bridge_option("member", discord.Member, description="Member to kick")
@@ -120,22 +225,12 @@ class Moderation(commands.Cog):
             return await ctx.respond(view=ui.err(err), ephemeral=True)
 
         await member.kick(reason=f"{ctx.author}: {reason}")
-        await ctx.respond(view=ui.ok(f"Kicked {member.mention} · `{reason}`"))
-        await send_log(
-            self.bot,
-            ctx.guild,
-            "mod",
-            "👢 Member Kicked",
-            f"**User** {member.mention} (`{member}`)\n"
-            f"**Mod** {ctx.author.mention}\n"
-            f"**Reason** {reason}",
-            color=ui.YELLOW,
-            footer=f"ID {member.id}",
-        )
+        case = await self._record_case(ctx, "kick", member.id, reason)
+        await ctx.respond(view=ui.ok(f"Kicked {member.mention} (`Case #{case.case_id}`) · `{reason}`"))
 
-    @bridge.bridge_command(aliases=["mute", "to"], description="Timeout a member (e.g. 10m, 2h, 1d).")
+    @bridge.bridge_command(aliases=["mute", "to"], description="Timeout a member (e.g. 10d20m4s, 2h, 1w).")
     @bridge.bridge_option("member", discord.Member, description="Member to timeout")
-    @bridge.bridge_option("duration", str, description="Duration (e.g. 10m, 2h, 1d)")
+    @bridge.bridge_option("duration", str, description="Duration (e.g. 10d20m4s, 1h30m, 2d)")
     @bridge.bridge_option("reason", str, description="Reason", required=False, default="No reason provided")
     @bridge.guild_only()
     @bridge.has_permissions(moderate_members=True)
@@ -151,22 +246,15 @@ class Moderation(commands.Cog):
             return await ctx.respond(view=ui.err(err), ephemeral=True)
 
         try:
-            delta = _parse_duration(duration)
+            delta = parse_duration(duration, min_seconds=5, max_seconds=MAX_TIMEOUT_SECONDS)
         except ValueError as err:
             return await ctx.respond(view=ui.err(str(err)), ephemeral=True)
 
+        pretty = format_duration(delta)
         await member.timeout_for(delta, reason=f"{ctx.author}: {reason}")
-        await ctx.respond(view=ui.ok(f"Timed out {member.mention} for `{duration}` · `{reason}`"))
-        await send_log(
-            self.bot,
-            ctx.guild,
-            "mod",
-            "⏳ Member Timed Out",
-            f"**User** {member.mention}  ·  **Duration** `{duration}`\n"
-            f"**Mod** {ctx.author.mention}\n"
-            f"**Reason** {reason}",
-            color=ui.YELLOW,
-            footer=f"ID {member.id}",
+        case = await self._record_case(ctx, "timeout", member.id, reason, duration=pretty)
+        await ctx.respond(
+            view=ui.ok(f"Timed out {member.mention} for `{pretty}` (`Case #{case.case_id}`) · `{reason}`")
         )
 
     @bridge.bridge_command(aliases=["unmute", "uto"], description="Remove timeout from a member.")
@@ -185,16 +273,8 @@ class Moderation(commands.Cog):
             return await ctx.respond(view=ui.err(err), ephemeral=True)
 
         await member.remove_timeout(reason=f"{ctx.author}: {reason}")
-        await ctx.respond(view=ui.ok(f"Removed timeout from {member.mention}."))
-        await send_log(
-            self.bot,
-            ctx.guild,
-            "mod",
-            "🔊 Timeout Removed",
-            f"**User** {member.mention}\n**Mod** {ctx.author.mention}\n**Reason** {reason}",
-            color=ui.GREEN,
-            footer=f"ID {member.id}",
-        )
+        case = await self._record_case(ctx, "untimeout", member.id, reason)
+        await ctx.respond(view=ui.ok(f"Removed timeout from {member.mention} (`Case #{case.case_id}`)."))
 
     @bridge.bridge_command(aliases=["clear", "prune"], description="Bulk delete messages (1–100).")
     @bridge.bridge_option("amount", int, description="Number of messages (1–100)")
@@ -223,21 +303,23 @@ class Moderation(commands.Cog):
         deleted = await ctx.channel.purge(limit=amount, check=check)
         who = f" from {member.mention}" if member else ""
 
-        if is_slash:
-            await ctx.respond(view=ui.ok(f"Deleted `{len(deleted)}` message(s){who}."), ephemeral=True)
-        else:
-            msg = await ctx.channel.send(view=ui.ok(f"Deleted `{len(deleted)}` message(s){who}."))
-            await msg.delete(delay=4)
-
-        await send_log(
-            self.bot,
-            ctx.guild,
-            "mod",
-            "🧹 Messages Purged",
-            f"**Count** `{len(deleted)}`{who}  ·  **Channel** {ctx.channel.mention}\n"
-            f"**Mod** {ctx.author.mention}",
-            color=ui.YELLOW,
+        case = await self._record_case(
+            ctx,
+            "purge",
+            member.id if member else None,
+            f"Purged {len(deleted)} message(s) in #{ctx.channel.name}",
         )
+
+        if is_slash:
+            await ctx.respond(
+                view=ui.ok(f"Deleted `{len(deleted)}` message(s){who} (`Case #{case.case_id}`)."),
+                ephemeral=True,
+            )
+        else:
+            msg = await ctx.channel.send(
+                view=ui.ok(f"Deleted `{len(deleted)}` message(s){who} (`Case #{case.case_id}`).")
+            )
+            await msg.delete(delay=4)
 
     @bridge.bridge_command(aliases=["w"], description="Warn a member.")
     @bridge.bridge_option("member", discord.Member, description="Member to warn")
@@ -251,20 +333,12 @@ class Moderation(commands.Cog):
         store = get_mod_store(self.bot)
         rec = store.add_warning(ctx.guild.id, member.id, ctx.author.id, reason.strip())
         total = len(store.list_warnings(ctx.guild.id, member.id))
+        case = await self._record_case(ctx, "warn", member.id, rec.reason)
 
         await ctx.respond(
-            view=ui.warn(f"Warned {member.mention} (`#{rec.warn_id}` · total `{total}`) · {rec.reason}")
-        )
-        await send_log(
-            self.bot,
-            ctx.guild,
-            "mod",
-            f"⚠️ Member Warned (#{rec.warn_id})",
-            f"**User** {member.mention} (`{total}` total)\n"
-            f"**Mod** {ctx.author.mention}\n"
-            f"**Reason** {rec.reason}",
-            color=ui.YELLOW,
-            footer=f"ID {member.id}",
+            view=ui.warn(
+                f"Warned {member.mention} (`Case #{case.case_id}` · warn `#{rec.warn_id}` · total `{total}`) · {rec.reason}"
+            )
         )
 
     @bridge.bridge_command(aliases=["warns"], description="View a member's warnings.")

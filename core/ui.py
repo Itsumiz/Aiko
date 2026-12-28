@@ -2,6 +2,8 @@ import asyncio
 
 import discord
 
+from core import emoji
+
 ACCENT = 0x5865F2
 GREEN = 0x57F287
 YELLOW = 0xFEE75C
@@ -175,12 +177,12 @@ def notice(text: str, *, color: int = ACCENT) -> discord.ui.DesignerView:
 
 
 def ok(text: str) -> discord.ui.DesignerView:
-    return notice(f"✓ {text}", color=GREEN)
+    return notice(f"{emoji.get('ok')} {text}", color=GREEN)
 
 
 def warn(text: str) -> discord.ui.DesignerView:
-    return notice(f"○ {text}", color=YELLOW)
+    return notice(f"{emoji.get('warn')} {text}", color=YELLOW)
 
 
 def err(text: str) -> discord.ui.DesignerView:
-    return notice(f"✗ {text}", color=RED)
+    return notice(f"{emoji.get('err')} {text}", color=RED)

@@ -1,7 +1,7 @@
 import discord
 from discord.ext import bridge, commands
 
-from core import ui
+from core import emoji, ui
 
 
 async def _all_modules(ctx: discord.AutocompleteContext) -> list[str]:
@@ -155,6 +155,23 @@ class Dev(commands.Cog):
         await ctx.defer(ephemeral=True)
         await self.bot.sync_commands()
         await ctx.respond(view=ui.ok("Commands synced"), ephemeral=True)
+
+    @module.command(aliases=["em"], description="Refresh and list available bot custom emojis.")
+    @commands.is_owner()
+    async def emojis(self, ctx: bridge.BridgeContext):
+        await emoji.sync(self.bot)
+        apps, guilds = emoji.list_loaded()
+        app_line = " ".join(f"{e} `{e.name}`" for e in apps[:20]) or "*none*"
+        guild_line = f"`{len(guilds)}` guild emoji(s) cached"
+        slots = " ".join(f"`{k}` {emoji.get(k)}" for k in ("ok", "warn", "err", "ban", "ticket", "tag"))
+        await ctx.respond(
+            view=ui.card(
+                f"Bot Emojis ({len(apps)} app)",
+                f"**Application Emojis**\n{app_line}\n\n**Active Slots**\n{slots}",
+                footer=guild_line,
+            ),
+            ephemeral=True,
+        )
 
 
 def setup(bot):

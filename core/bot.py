@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 import discord
 from discord.ext import bridge, commands
 
-from core import config, console, parsers, ui
+from core import config, console, emoji, parsers, ui
 from core.db import Database
 from core.loader import ModuleLoader
 
@@ -31,6 +31,7 @@ class Aiko(bridge.Bot):
             help_command=None,
             debug_guilds=config.GUILD_IDS or None,
             owner_ids=config.OWNER_IDS or None,
+            cache_app_emojis=True,
             allowed_mentions=discord.AllowedMentions(
                 everyone=False,
                 roles=False,
@@ -54,12 +55,16 @@ class Aiko(bridge.Bot):
         if self._booted or not self.user:
             return
         self._booted = True
+        await emoji.sync(self)
         restored = await ui.restore_views(self)
         parts = [f"{self.user}", f"{len(self.guilds)} guilds"]
         if restored:
             parts.append(f"{restored} {'view' if restored == 1 else 'views'} restored")
         parts.append(self.latency_ms)
         console.info(" · ".join(parts))
+
+    async def on_guild_emojis_update(self, guild, before, after):
+        await emoji.sync(self)
 
     async def on_raw_message_delete(self, payload: discord.RawMessageDeleteEvent):
         self.db.untrack_view(payload.message_id)

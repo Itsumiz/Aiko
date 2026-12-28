@@ -147,7 +147,7 @@ Load it live without restarting using `/module load greet` and `/module sync`.
 ```text
 Aiko/
 ├── start.py        # Entry point and offline --check runner
-├── core/           # bot, config, console, db, loader, parsers, time, ui
+├── core/           # bot, config, console, db, emoji, loader, parsers, time, ui
 └── modules/        # Drop-in feature modules (auto-discovered, no __init__.py)
 ```
 

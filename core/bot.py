@@ -1,4 +1,5 @@
 import math
+import sys
 from datetime import UTC, datetime, timedelta
 
 import discord
@@ -13,28 +14,6 @@ def _resolve_prefix(bot: "Aiko", message: discord.Message) -> list[str]:
     guild_id = message.guild.id if message.guild else None
     prefixes = bot.db.get_prefixes(guild_id)
     return commands.when_mentioned_or(*prefixes)(bot, message)
-
-
-def _format_error(error: Exception) -> str | None:
-    if isinstance(error, commands.CommandNotFound):
-        return None
-    if isinstance(error, commands.NotOwner):
-        return "Owner only."
-    if isinstance(error, commands.NoPrivateMessage):
-        return "This command can only be used in a server."
-    if isinstance(error, commands.MissingPermissions):
-        perms = ", ".join(error.missing_permissions)
-        return f"Missing permissions: `{perms}`."
-    if isinstance(error, commands.BotMissingPermissions):
-        perms = ", ".join(error.missing_permissions)
-        return f"I'm missing permissions: `{perms}`."
-    if isinstance(error, commands.MissingRequiredArgument):
-        return f"Missing argument: `{error.param.name}`."
-    if isinstance(error, commands.BadArgument):
-        return str(error)
-    if isinstance(error, commands.CommandOnCooldown):
-        return f"Try again in `{error.retry_after:.1f}s`."
-    return "Something went wrong."
 
 
 class Aiko(bridge.Bot):
@@ -66,32 +45,35 @@ class Aiko(bridge.Bot):
         if self._booted or not self.user:
             return
         self._booted = True
-        views = ui.register_views(self)
-        console.info(f"{self.user} · {len(self.guilds)} guilds · {views} views · {self.latency_ms}")
+        restored = await ui.restore_views(self)
+        parts = [f"{self.user}", f"{len(self.guilds)} guilds"]
+        if restored:
+            parts.append(f"{restored} {'view' if restored == 1 else 'views'} restored")
+        parts.append(self.latency_ms)
+        console.info(" · ".join(parts))
 
-    async def on_application_command_error(self, ctx: discord.ApplicationContext, error):
-        err = getattr(error, "original", error)
-        msg = _format_error(error)
-        if msg == "Something went wrong.":
-            cmd = ctx.command.qualified_name if ctx.command else "unknown"
-            console.fail(f"/{cmd}", err)
+    async def on_raw_message_delete(self, payload: discord.RawMessageDeleteEvent):
+        self.db.untrack_view(payload.message_id)
 
-        if msg:
-            view = ui.err(msg)
-            if ctx.interaction.response.is_done():
-                await ctx.followup.send(view=view, ephemeral=True)
-            else:
-                await ctx.respond(view=view, ephemeral=True)
+    async def on_guild_channel_delete(self, channel: discord.abc.GuildChannel):
+        self.db.untrack_channel(channel.id)
 
-    async def on_command_error(self, ctx: commands.Context, error):
-        err = getattr(error, "original", error)
-        msg = _format_error(error)
-        if msg is None:
+    async def on_error(self, event_method: str, *args, **kwargs):
+        if self._event_handlers.get("on_event_error"):
+            _, err, _ = sys.exc_info()
+            self.dispatch("event_error", event_method, err)
             return
-        if msg == "Something went wrong.":
-            cmd = ctx.command.qualified_name if ctx.command else "unknown"
-            console.fail(cmd, err)
-        await ctx.reply(view=ui.err(msg), mention_author=False)
+        await super().on_error(event_method, *args, **kwargs)
+
+    async def on_view_error(self, error, item, interaction):
+        if self._event_handlers.get("on_view_error"):
+            return
+        await super().on_view_error(error, item, interaction)
+
+    async def on_modal_error(self, error, interaction):
+        if self._event_handlers.get("on_modal_error"):
+            return
+        await super().on_modal_error(error, interaction)
 
     async def close(self):
         self.db.close()

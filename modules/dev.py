@@ -49,17 +49,18 @@ class ModulesView(ui.PersistentView):
         sync_btn.callback = self._on_sync
         refresh_btn.callback = self._on_refresh
 
-        items: list[discord.ui.ViewItem] = [
-            discord.ui.TextDisplay(f"### ✦ Modules ({len(active)}/{len(discovered)})"),
-            discord.ui.Separator(),
-            discord.ui.TextDisplay("\n".join(lines) or "*none found*"),
-            discord.ui.Separator(),
-            discord.ui.ActionRow(reload_btn, sync_btn, refresh_btn),
-        ]
-        if status:
-            items.append(discord.ui.TextDisplay(f"-# {status}"))
+        body = "\n".join(lines) or "*none found*"
+        footer = f"\n-# {status}" if status else ""
 
-        self.add_item(discord.ui.Container(*items, color=ui.ACCENT))
+        self.add_item(
+            discord.ui.Container(
+                discord.ui.TextDisplay(
+                    f"### ✦ Modules ({len(active)}/{len(discovered)})\n{body}{footer}"
+                ),
+                discord.ui.ActionRow(reload_btn, sync_btn, refresh_btn),
+                color=ui.ACCENT,
+            )
+        )
 
     async def _check_owner(self, interaction: discord.Interaction) -> bool:
         if await self.bot.is_owner(interaction.user):
@@ -93,6 +94,7 @@ class Dev(commands.Cog):
 
     @bridge.bridge_group(
         name="module",
+        aliases=["mod", "cog"],
         description="Hot-reload and manage bot modules.",
         invoke_without_command=True,
     )
@@ -101,7 +103,7 @@ class Dev(commands.Cog):
     async def module(self, ctx: bridge.BridgeContext):
         await ctx.respond(view=ModulesView(self.bot), ephemeral=True)
 
-    @module.command(description="Load a module.")
+    @module.command(aliases=["l"], description="Load a module.")
     @bridge.bridge_option("name", str, description="Module name", autocomplete=_unloaded_modules)
     @commands.is_owner()
     async def load(self, ctx: bridge.BridgeContext, name: str):
@@ -111,7 +113,7 @@ class Dev(commands.Cog):
             return await ctx.respond(view=ui.err(f"`{name}` — `{err}`"), ephemeral=True)
         await ctx.respond(view=ui.ok(f"Loaded `{name}`"), ephemeral=True)
 
-    @module.command(description="Unload a module.")
+    @module.command(aliases=["ul"], description="Unload a module.")
     @bridge.bridge_option("name", str, description="Module name", autocomplete=_loaded_modules)
     @commands.is_owner()
     async def unload(self, ctx: bridge.BridgeContext, name: str):
@@ -126,7 +128,7 @@ class Dev(commands.Cog):
             return await ctx.respond(view=ui.err(f"`{name}` — `{err}`"), ephemeral=True)
         await ctx.respond(view=ui.ok(f"Unloaded `{name}`"), ephemeral=True)
 
-    @module.command(description="Reload a module (or 'all').")
+    @module.command(aliases=["rl"], description="Reload a module (or 'all').")
     @bridge.bridge_option("name", str, description="Module name or 'all'", autocomplete=_all_modules)
     @commands.is_owner()
     async def reload(self, ctx: bridge.BridgeContext, name: str):

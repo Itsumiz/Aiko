@@ -31,16 +31,16 @@ class InfoView(ui.PersistentView):
 
         self.add_item(
             discord.ui.Container(
-                discord.ui.TextDisplay("### ✦ Aiko"),
-                discord.ui.Separator(),
-                discord.ui.TextDisplay(
-                    f"**Latency** `{self.bot.latency_ms}`  ·  **Uptime** `{uptime}`  ·  **Guilds** `{len(self.bot.guilds)}`\n"
-                    f"**Prefixes** {' '.join(f'`{p}`' for p in prefixes)}\n"
-                    f"**Modules ({len(mods)})** {' '.join(f'`{m}`' for m in mods) or '*none*'}"
+                discord.ui.Section(
+                    discord.ui.TextDisplay(
+                        f"### ✦ Aiko\n"
+                        f"`{self.bot.latency_ms}` · `{uptime}` · `{len(self.bot.guilds)}` guilds"
+                    ),
+                    accessory=refresh,
                 ),
-                discord.ui.Separator(),
-                discord.ui.ActionRow(refresh),
                 discord.ui.TextDisplay(
+                    f"**Prefixes** {' '.join(f'`{p}`' for p in prefixes)}\n"
+                    f"**Modules** {' '.join(f'`{m}`' for m in mods) or '*none*'}\n"
                     f"-# Python {platform.python_version()} · Pycord {discord.__version__}"
                 ),
                 color=ui.ACCENT,
@@ -55,11 +55,11 @@ class Info(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
 
-    @bridge.bridge_command(description="Check bot latency.")
+    @bridge.bridge_command(aliases=["p", "latency"], description="Check bot latency.")
     async def ping(self, ctx: bridge.BridgeContext):
         await ctx.respond(view=ui.notice(f"✦ Pong · `{self.bot.latency_ms}`"))
 
-    @bridge.bridge_command(description="Show bot info and loaded modules.")
+    @bridge.bridge_command(aliases=["about", "status"], description="Show bot info and loaded modules.")
     async def info(self, ctx: bridge.BridgeContext):
         guild_id = ctx.guild.id if ctx.guild else None
         await ctx.respond(view=InfoView(self.bot, guild_id=guild_id))

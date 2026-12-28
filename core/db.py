@@ -1,3 +1,4 @@
+import json
 import sqlite3
 from pathlib import Path
 
@@ -13,25 +14,37 @@ class Database:
     def __init__(self, path: Path = config.DB_PATH):
         self.path = path
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(self.path)
+        self.conn = sqlite3.connect(self.path)
         self._prefixes: dict[int, list[str]] = {}
         self._init_schema()
         self._load_cache()
 
     def _init_schema(self) -> None:
-        self._conn.execute(
+        self.conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS guild_prefixes (
                 guild_id INTEGER NOT NULL,
                 prefix   TEXT NOT NULL,
                 PRIMARY KEY (guild_id, prefix)
-            )
+            );
+            CREATE TABLE IF NOT EXISTS live_views (
+                message_id INTEGER PRIMARY KEY,
+                channel_id INTEGER NOT NULL,
+                view_key   TEXT NOT NULL,
+                state      TEXT NOT NULL DEFAULT '{}'
+            );
             """
         )
-        self._conn.commit()
+        cols = {
+            row[1]
+            for row in self.conn.execute("PRAGMA table_info(live_views)").fetchall()
+        }
+        if "state" not in cols:
+            self.conn.execute("ALTER TABLE live_views ADD COLUMN state TEXT NOT NULL DEFAULT '{}'")
+        self.conn.commit()
 
     def _load_cache(self) -> None:
-        rows = self._conn.execute(
+        rows = self.conn.execute(
             "SELECT guild_id, prefix FROM guild_prefixes ORDER BY length(prefix) DESC, prefix ASC"
         ).fetchall()
         for guild_id, prefix in rows:
@@ -59,11 +72,11 @@ class Database:
 
         # Seed default prefix on first customization so existing commands keep working
         to_save = self._sorted([*current, prefix])
-        self._conn.executemany(
+        self.conn.executemany(
             "INSERT OR IGNORE INTO guild_prefixes (guild_id, prefix) VALUES (?, ?)",
             [(guild_id, p) for p in to_save],
         )
-        self._conn.commit()
+        self.conn.commit()
         self._prefixes[guild_id] = to_save
         return list(to_save)
 
@@ -74,11 +87,11 @@ class Database:
             raise ValueError(f"`{prefix}` is not set for this server.")
 
         remaining = [p for p in current if p != prefix]
-        self._conn.execute("DELETE FROM guild_prefixes WHERE guild_id = ?", (guild_id,))
+        self.conn.execute("DELETE FROM guild_prefixes WHERE guild_id = ?", (guild_id,))
 
         if remaining:
             remaining = self._sorted(remaining)
-            self._conn.executemany(
+            self.conn.executemany(
                 "INSERT INTO guild_prefixes (guild_id, prefix) VALUES (?, ?)",
                 [(guild_id, p) for p in remaining],
             )
@@ -86,14 +99,63 @@ class Database:
         else:
             self._prefixes.pop(guild_id, None)
 
-        self._conn.commit()
+        self.conn.commit()
         return self.get_prefixes(guild_id)
 
     def reset_prefixes(self, guild_id: int) -> list[str]:
-        self._conn.execute("DELETE FROM guild_prefixes WHERE guild_id = ?", (guild_id,))
-        self._conn.commit()
+        self.conn.execute("DELETE FROM guild_prefixes WHERE guild_id = ?", (guild_id,))
+        self.conn.commit()
         self._prefixes.pop(guild_id, None)
         return [config.DEFAULT_PREFIX]
 
+    def track_view(
+        self,
+        message_id: int,
+        channel_id: int,
+        view_key: str,
+        state: dict | None = None,
+    ) -> None:
+        payload = json.dumps(state or {})
+        self.conn.execute(
+            """
+            INSERT INTO live_views (message_id, channel_id, view_key, state)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(message_id) DO UPDATE SET
+                channel_id = excluded.channel_id,
+                view_key = excluded.view_key,
+                state = excluded.state
+            """,
+            (message_id, channel_id, view_key, payload),
+        )
+        self.conn.commit()
+
+    def is_view_tracked(self, message_id: int) -> bool:
+        row = self.conn.execute(
+            "SELECT 1 FROM live_views WHERE message_id = ?",
+            (message_id,),
+        ).fetchone()
+        return row is not None
+
+    def untrack_view(self, message_id: int) -> None:
+        self.conn.execute("DELETE FROM live_views WHERE message_id = ?", (message_id,))
+        self.conn.commit()
+
+    def untrack_channel(self, channel_id: int) -> None:
+        self.conn.execute("DELETE FROM live_views WHERE channel_id = ?", (channel_id,))
+        self.conn.commit()
+
+    def get_live_views(self) -> list[tuple[int, int, str, dict]]:
+        rows = self.conn.execute(
+            "SELECT message_id, channel_id, view_key, state FROM live_views"
+        ).fetchall()
+        result: list[tuple[int, int, str, dict]] = []
+        for msg_id, ch_id, key, raw in rows:
+            try:
+                state = json.loads(raw) if raw else {}
+            except json.JSONDecodeError:
+                state = {}
+            result.append((msg_id, ch_id, key, state))
+        return result
+
     def close(self) -> None:
-        self._conn.close()
+        self.conn.close()

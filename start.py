@@ -3,7 +3,7 @@ import sys
 
 logging.getLogger("discord.utils").setLevel(logging.ERROR)
 
-from core import config, console, ui
+from core import config, console
 from core.bot import Aiko
 
 
@@ -16,12 +16,11 @@ def main() -> int:
 
     if check_only:
         cmds = len(bot.pending_application_commands)
-        views = ui.registered_view_count()
         bot.db.close()
         if failed:
             console.fail(f"{loaded} loaded, {failed} failed")
             return 1
-        console.info(f"ready · {loaded} modules · {cmds} commands · {views} persistent views")
+        console.info(f"ready · {loaded} modules · {cmds} commands")
         return 0
 
     if not config.TOKEN or config.TOKEN == "your_bot_token_here":

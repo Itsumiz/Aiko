@@ -18,7 +18,11 @@ class PersistentView(discord.ui.DesignerView):
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
         if cls.auto_register:
-            _REGISTRY[f"{cls.__module__}.{cls.__qualname__}"] = cls
+            _REGISTRY[cls.view_key()] = cls
+
+    @classmethod
+    def view_key(cls) -> str:
+        return f"{cls.__module__}.{cls.__qualname__}"
 
     def __init__(self, bot, **state):
         super().__init__(timeout=None)
@@ -28,6 +32,17 @@ class PersistentView(discord.ui.DesignerView):
 
     def build(self) -> None:
         """Populate this view with Components V2 items."""
+
+    def track(self, message: discord.Message | None) -> None:
+        """Persist this view's message ID and state so it auto-renews on startup."""
+        if not (message and message.channel):
+            return
+        safe_state = {
+            k: v
+            for k, v in self.state.items()
+            if isinstance(v, (str, int, float, bool)) or v is None
+        }
+        self.bot.db.track_view(message.id, message.channel.id, self.view_key(), safe_state)
 
     async def renew(self, interaction: discord.Interaction, **state) -> None:
         """Rebuild this view fresh and update the message in place."""
@@ -40,7 +55,7 @@ class PersistentView(discord.ui.DesignerView):
 
 
 def register_views(bot) -> int:
-    """Attach all registered PersistentView subclasses to the bot."""
+    """Attach all registered PersistentView handlers to the bot."""
     count = 0
     for cls in list(_REGISTRY.values()):
         view = cls(bot)
@@ -48,6 +63,42 @@ def register_views(bot) -> int:
             bot.add_view(view)
             count += 1
     return count
+
+
+async def restore_views(bot) -> int:
+    """Register view handlers, restore tracked live messages, and refresh their UI."""
+    register_views(bot)
+
+    restored = 0
+    for message_id, channel_id, view_key, saved_state in bot.db.get_live_views():
+        cls = _REGISTRY.get(view_key)
+        channel = bot.get_channel(channel_id)
+        if cls is None or not isinstance(channel, discord.TextChannel):
+            bot.db.untrack_view(message_id)
+            continue
+
+        try:
+            msg = await channel.fetch_message(message_id)
+        except discord.NotFound:
+            bot.db.untrack_view(message_id)
+            continue
+        except discord.HTTPException:
+            continue
+
+        state = {**saved_state, "channel_id": channel_id, "guild_id": channel.guild.id}
+        view = cls(bot, **state)
+        if not view.is_persistent():
+            continue
+
+        try:
+            await msg.edit(view=view)
+        except discord.HTTPException:
+            pass
+
+        bot.add_view(view, message_id=message_id)
+        restored += 1
+
+    return restored
 
 
 def register_views_if_running(bot) -> int:
@@ -77,20 +128,15 @@ def card(
     footer: str | None = None,
     actions: list[discord.ui.ViewItem] | None = None,
 ) -> discord.ui.DesignerView:
-    """Build a clean, non-persistent Components V2 card."""
-    items: list[discord.ui.ViewItem] = [discord.ui.TextDisplay(f"### {title}")]
-
-    for block in sections:
-        if block:
-            items.append(discord.ui.Separator())
-            items.append(discord.ui.TextDisplay(block))
-
-    if actions:
-        items.append(discord.ui.Separator())
-        items.append(discord.ui.ActionRow(*actions))
-
+    """Build a compact Components V2 card."""
+    body = "\n".join(b for b in sections if b)
+    text = f"### {title}\n{body}" if body else f"### {title}"
     if footer:
-        items.append(discord.ui.TextDisplay(f"-# {footer}"))
+        text += f"\n-# {footer}"
+
+    items: list[discord.ui.ViewItem] = [discord.ui.TextDisplay(text)]
+    if actions:
+        items.append(discord.ui.ActionRow(*actions))
 
     return discord.ui.DesignerView(discord.ui.Container(*items, color=color))
 

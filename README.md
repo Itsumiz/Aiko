@@ -13,9 +13,12 @@ Aiko/
 │   ├── loader.py     # Auto-discovery + hot-reload
 │   └── ui.py         # Components V2 helpers + auto-renewing PersistentView
 └── modules/          # Drop any .py file or folder here
+    ├── errors.py     # Global error handler (slash, prefix, views, modals, events)
+    ├── help.py       # /help, !help (dynamic prefix, groups, permissions, aliases)
     ├── info.py       # /ping, /info (persistent V2 card)
     ├── prefix.py     # /prefix list|add|remove|reset (persistent V2 panel)
-    └── dev.py        # /module list|load|unload|reload|sync (persistent V2 panel)
+    ├── dev.py        # /module list|load|unload|reload|sync (persistent V2 panel)
+    └── tickets/      # /ticket setup|panel|open|add|remove|rename|close (persistent V2)
 ```
 
 ## Run

@@ -71,12 +71,12 @@ class PrefixView(ui.PersistentView):
 
         self.add_item(
             discord.ui.Container(
-                discord.ui.TextDisplay("### ✦ Server Prefixes"),
-                discord.ui.Separator(),
-                discord.ui.TextDisplay(formatted),
-                discord.ui.Separator(),
+                discord.ui.TextDisplay(
+                    f"### ✦ Prefixes\n"
+                    f"{formatted}\n"
+                    f"-# Mentioning the bot always works"
+                ),
                 discord.ui.ActionRow(add_btn, reset_btn, refresh_btn),
-                discord.ui.TextDisplay("-# Mentioning the bot always works too"),
                 color=ui.ACCENT,
             )
         )
@@ -116,6 +116,7 @@ class Prefix(commands.Cog):
 
     @bridge.bridge_group(
         name="prefix",
+        aliases=["px", "prefixes"],
         description="Manage server prefixes.",
         invoke_without_command=True,
     )
@@ -124,7 +125,7 @@ class Prefix(commands.Cog):
     async def prefix(self, ctx: bridge.BridgeContext):
         await ctx.respond(view=PrefixView(self.bot, guild_id=ctx.guild.id))
 
-    @prefix.command(name="add", description="Add a prefix for this server.")
+    @prefix.command(name="add", aliases=["+"], description="Add a prefix for this server.")
     @bridge.bridge_option("value", str, description="Prefix to add")
     @bridge.guild_only()
     @bridge.has_permissions(manage_guild=True)
@@ -135,7 +136,7 @@ class Prefix(commands.Cog):
             return await ctx.respond(view=ui.err(str(err)), ephemeral=True)
         await ctx.respond(view=PrefixView(self.bot, guild_id=ctx.guild.id))
 
-    @prefix.command(name="remove", description="Remove a prefix from this server.")
+    @prefix.command(name="remove", aliases=["-", "rm", "del"], description="Remove a prefix from this server.")
     @bridge.bridge_option(
         "value",
         str,
@@ -151,7 +152,7 @@ class Prefix(commands.Cog):
             return await ctx.respond(view=ui.err(str(err)), ephemeral=True)
         await ctx.respond(view=PrefixView(self.bot, guild_id=ctx.guild.id))
 
-    @prefix.command(name="reset", description="Reset this server's prefixes to default.")
+    @prefix.command(name="reset", aliases=["clear"], description="Reset this server's prefixes to default.")
     @bridge.guild_only()
     @bridge.has_permissions(manage_guild=True)
     async def reset(self, ctx: bridge.BridgeContext):

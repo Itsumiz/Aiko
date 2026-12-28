@@ -53,7 +53,7 @@ class PrefixView(ui.PersistentView):
         add_btn = discord.ui.Button(
             label="Add",
             emoji=emoji.obj("add"),
-            style=discord.ButtonStyle.primary,
+            style=discord.ButtonStyle.success,
             custom_id="aiko:prefix:add",
         )
         reset_btn = discord.ui.Button(

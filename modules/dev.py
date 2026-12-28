@@ -33,7 +33,7 @@ class ModulesView(ui.PersistentView):
         reload_btn = discord.ui.Button(
             label="Reload All",
             emoji=emoji.obj("refresh"),
-            style=discord.ButtonStyle.primary,
+            style=discord.ButtonStyle.success,
             custom_id="aiko:dev:reload_all",
         )
         sync_btn = discord.ui.Button(

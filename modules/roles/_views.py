@@ -64,7 +64,7 @@ class SelfRoleSetupView(ui.PersistentView):
         post_btn = discord.ui.Button(
             label="Post Panel Here",
             emoji=emoji.obj("send"),
-            style=discord.ButtonStyle.primary,
+            style=discord.ButtonStyle.success,
             custom_id="aiko:selfrole:setup:post",
             disabled=not draft.role_ids,
         )

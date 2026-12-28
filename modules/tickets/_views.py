@@ -196,7 +196,7 @@ class TicketSetupView(ui.PersistentView):
         post_btn = discord.ui.Button(
             label="Post Panel Here",
             emoji=emoji.obj("send"),
-            style=discord.ButtonStyle.primary,
+            style=discord.ButtonStyle.success,
             custom_id="aiko:ticket:setup:post",
         )
         cat_select.callback = self._on_category
@@ -270,7 +270,7 @@ class TicketPanelView(ui.PersistentView):
         open_btn = discord.ui.Button(
             label="Open Ticket",
             emoji=emoji.obj("open"),
-            style=discord.ButtonStyle.primary,
+            style=discord.ButtonStyle.success,
             custom_id="aiko:ticket:open",
         )
         open_btn.callback = self._on_open

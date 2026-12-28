@@ -220,7 +220,7 @@ class TagBrowserView(ui.PersistentView):
         new_btn = discord.ui.Button(
             label="New",
             emoji=emoji.obj("add"),
-            style=discord.ButtonStyle.primary,
+            style=discord.ButtonStyle.success,
             custom_id="aiko:tag:new",
         )
         close_btn = discord.ui.Button(
@@ -339,7 +339,7 @@ class TagDetailView(ui.PersistentView):
         send_btn = discord.ui.Button(
             label="Send",
             emoji=emoji.obj("send"),
-            style=discord.ButtonStyle.primary,
+            style=discord.ButtonStyle.success,
             custom_id="aiko:tag:send",
             disabled=(tag is None),
         )

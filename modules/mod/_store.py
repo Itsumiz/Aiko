@@ -25,6 +25,8 @@ class ModCase:
     created_at: int
     log_channel_id: int | None = None
     log_message_id: int | None = None
+    channel_id: int | None = None
+    proof_url: str | None = None
 
 
 class ModStore:
@@ -59,10 +61,20 @@ class ModStore:
                 created_at     INTEGER NOT NULL,
                 log_channel_id INTEGER,
                 log_message_id INTEGER,
+                channel_id     INTEGER,
+                proof_url      TEXT,
                 PRIMARY KEY (guild_id, case_id)
             );
             """
         )
+        cols = {
+            row[1]
+            for row in self.conn.execute("PRAGMA table_info(mod_cases)").fetchall()
+        }
+        if "channel_id" not in cols:
+            self.conn.execute("ALTER TABLE mod_cases ADD COLUMN channel_id INTEGER")
+        if "proof_url" not in cols:
+            self.conn.execute("ALTER TABLE mod_cases ADD COLUMN proof_url TEXT")
         self.conn.commit()
 
     # --- Mod log config ---
@@ -114,19 +126,33 @@ class ModStore:
         mod_id: int,
         reason: str,
         duration: str | None = None,
+        channel_id: int | None = None,
+        proof_url: str | None = None,
     ) -> ModCase:
         case_id = self._next_case_id(guild_id)
         ts = int(datetime.now(UTC).timestamp())
         self.conn.execute(
             """
             INSERT INTO mod_cases
-                (guild_id, case_id, action, target_id, mod_id, reason, duration, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                (guild_id, case_id, action, target_id, mod_id, reason, duration,
+                 created_at, channel_id, proof_url)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (guild_id, case_id, action, target_id, mod_id, reason, duration, ts),
+            (guild_id, case_id, action, target_id, mod_id, reason, duration, ts, channel_id, proof_url),
         )
         self.conn.commit()
-        return ModCase(guild_id, case_id, action, target_id, mod_id, reason, duration, ts)
+        return ModCase(
+            guild_id,
+            case_id,
+            action,
+            target_id,
+            mod_id,
+            reason,
+            duration,
+            ts,
+            channel_id=channel_id,
+            proof_url=proof_url,
+        )
 
     def set_case_log_message(
         self,
@@ -134,19 +160,27 @@ class ModStore:
         case_id: int,
         channel_id: int,
         message_id: int,
+        proof_url: str | None = None,
     ) -> None:
-        self.conn.execute(
-            "UPDATE mod_cases SET log_channel_id = ?, log_message_id = ? "
-            "WHERE guild_id = ? AND case_id = ?",
-            (channel_id, message_id, guild_id, case_id),
-        )
+        if proof_url is not None:
+            self.conn.execute(
+                "UPDATE mod_cases SET log_channel_id = ?, log_message_id = ?, proof_url = ? "
+                "WHERE guild_id = ? AND case_id = ?",
+                (channel_id, message_id, proof_url, guild_id, case_id),
+            )
+        else:
+            self.conn.execute(
+                "UPDATE mod_cases SET log_channel_id = ?, log_message_id = ? "
+                "WHERE guild_id = ? AND case_id = ?",
+                (channel_id, message_id, guild_id, case_id),
+            )
         self.conn.commit()
 
     def get_case(self, guild_id: int, case_id: int) -> ModCase | None:
         row = self.conn.execute(
             """
             SELECT guild_id, case_id, action, target_id, mod_id, reason, duration,
-                   created_at, log_channel_id, log_message_id
+                   created_at, log_channel_id, log_message_id, channel_id, proof_url
             FROM mod_cases WHERE guild_id = ? AND case_id = ?
             """,
             (guild_id, case_id),
@@ -164,7 +198,7 @@ class ModStore:
             rows = self.conn.execute(
                 """
                 SELECT guild_id, case_id, action, target_id, mod_id, reason, duration,
-                       created_at, log_channel_id, log_message_id
+                       created_at, log_channel_id, log_message_id, channel_id, proof_url
                 FROM mod_cases WHERE guild_id = ? AND target_id = ?
                 ORDER BY case_id DESC LIMIT ?
                 """,
@@ -174,7 +208,7 @@ class ModStore:
             rows = self.conn.execute(
                 """
                 SELECT guild_id, case_id, action, target_id, mod_id, reason, duration,
-                       created_at, log_channel_id, log_message_id
+                       created_at, log_channel_id, log_message_id, channel_id, proof_url
                 FROM mod_cases WHERE guild_id = ?
                 ORDER BY case_id DESC LIMIT ?
                 """,

@@ -7,9 +7,10 @@ from modules.mod._store import get_mod_store
 from modules.mod._views import (
     ACTION_STYLE,
     ModLogSetupView,
+    build_case_embeds,
     dispatch_case_log,
+    extract_prefix_attachments,
     refresh_case_log,
-    render_case_card,
 )
 
 MAX_TIMEOUT_SECONDS = 28 * 86400
@@ -45,7 +46,19 @@ class Moderation(commands.Cog):
         reason: str,
         *,
         duration: str | None = None,
+        preloaded_attachments: tuple[list[discord.File], list[tuple[str, bool, int]]] | None = None,
     ):
+        if preloaded_attachments is not None:
+            files, meta = preloaded_attachments
+        else:
+            msg = getattr(ctx, "message", None)
+            files, meta = await extract_prefix_attachments(msg)
+
+        fallback_url = (
+            ctx.message.attachments[0].url
+            if (getattr(ctx, "message", None) and ctx.message.attachments)
+            else None
+        )
         case = get_mod_store(self.bot).create_case(
             guild_id=ctx.guild.id,
             action=action,
@@ -53,8 +66,10 @@ class Moderation(commands.Cog):
             mod_id=ctx.author.id,
             reason=reason,
             duration=duration,
+            channel_id=ctx.channel.id if ctx.channel else None,
+            proof_url=fallback_url,
         )
-        await dispatch_case_log(self.bot, ctx.guild, case)
+        await dispatch_case_log(self.bot, ctx.guild, case, files=files, attachment_meta=meta)
         return case
 
     # --- Mod log setup ---
@@ -104,7 +119,8 @@ class Moderation(commands.Cog):
         record = get_mod_store(self.bot).get_case(ctx.guild.id, number)
         if not record:
             return await ctx.respond(view=ui.err(f"Case `#{number}` not found."), ephemeral=True)
-        await ctx.respond(view=render_case_card(record, include_jump=True))
+        embeds = build_case_embeds(self.bot, ctx.guild, record, include_jump=True)
+        await ctx.respond(embeds=embeds)
 
     async def _send_case_list(
         self,
@@ -154,7 +170,7 @@ class Moderation(commands.Cog):
         updated = get_mod_store(self.bot).update_case_reason(ctx.guild.id, number, reason.strip())
         if not updated:
             return await ctx.respond(view=ui.err(f"Case `#{number}` not found."), ephemeral=True)
-        await refresh_case_log(ctx.guild, updated)
+        await refresh_case_log(self.bot, ctx.guild, updated)
         await ctx.respond(view=ui.ok(f"Updated Case `#{number}` · `{updated.reason}`"))
 
     @case.command(name="delete", aliases=["rm", "del"], description="Delete a moderation case.")
@@ -291,9 +307,11 @@ class Moderation(commands.Cog):
             return await ctx.respond(view=ui.err("Amount must be between `1` and `100`."), ephemeral=True)
 
         is_slash = isinstance(ctx, bridge.BridgeApplicationContext)
+        preloaded = ([], [])
         if is_slash:
             await ctx.defer(ephemeral=True)
         else:
+            preloaded = await extract_prefix_attachments(getattr(ctx, "message", None))
             try:
                 await ctx.message.delete()
             except discord.HTTPException:
@@ -308,6 +326,7 @@ class Moderation(commands.Cog):
             "purge",
             member.id if member else None,
             f"Purged {len(deleted)} message(s) in #{ctx.channel.name}",
+            preloaded_attachments=preloaded,
         )
 
         if is_slash:

@@ -25,6 +25,12 @@ FOLDER_EMOJIS: dict[str, str] = {
     "giveaways": "🎉",
     "utility": "🔧",
     "tags": "📌",
+    "suggestions": "💡",
+    "starboard": "⭐",
+    "automod": "🛡️",
+    "reminders": "⏰",
+    "tempvc": "🔊",
+    "sticky": "📌",
 }
 
 CATEGORY_DESCRIPTIONS: dict[str, str] = {
@@ -38,6 +44,14 @@ CATEGORY_DESCRIPTIONS: dict[str, str] = {
     "tags": "Reusable text snippets and quick triggers",
     "tickets": "Private support ticket panels and transcripts",
     "utility": "Avatars, banners, profiles, quotes, timestamps, and user-install tools",
+    "welcome": "Join/leave welcome cards and automatic member roles",
+    "suggestions": "Community suggestions with voting and staff approval",
+    "giveaways": "Timed giveaways with live entry counters and rerolls",
+    "starboard": "Reaction highlights mirrored to a starboard channel",
+    "automod": "Automated invite, link, mention, spam, and caps protection",
+    "reminders": "Personal timed reminders delivered via DM",
+    "tempvc": "Join-to-create temporary voice channels with live controls",
+    "sticky": "Channel sticky notices that stay at the bottom of chat",
 }
 
 PERM_LABELS: dict[str, str] = {

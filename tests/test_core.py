@@ -10,16 +10,17 @@ from discord.ext import commands
 
 from core import config, parsers, time as timeutil, ui
 from core.bot import Aiko
+from modules.automod._store import AutoModStore
+from modules.giveaways._store import GiveawayStore
+from modules.reminders._store import ReminderStore
 from modules.roles._store import SelfRoleStore
+from modules.starboard._store import StarboardStore
+from modules.sticky._store import StickyStore
+from modules.suggestions._store import SuggestionStore
+from modules.tempvc._store import TempVCStore
 from modules.tickets._store import TicketStore
-from modules.tickets._views import (
-    TicketClosedView,
-    TicketListView,
-    TicketOpenView,
-    TicketPanelView,
-    TicketSetupView,
-)
 from modules.utility import _cards
+from modules.welcome._store import WelcomeStore
 
 
 class CoreTests(unittest.TestCase):
@@ -150,6 +151,69 @@ class StoreTests(unittest.TestCase):
         self.assertTrue(store.remove_blacklist(42, 55))
         self.assertIsNone(store.get_blacklist_entry(42, 55))
 
+    def test_new_module_stores(self):
+        # Welcome
+        w = WelcomeStore(self.conn)
+        w.update(1, welcome_channel_id=100, autorole_human_id=200, enabled_welcome=True)
+        self.assertEqual(w.get(1).autorole_human_id, 200)
+
+        # Suggestions + voting
+        s = SuggestionStore(self.conn)
+        s.set_channel_id(1, 300)
+        num = s.next_number(1)
+        s.create(message_id=900, guild_id=1, channel_id=300, number=num, author_id=7, content="Add dark mode")
+        self.assertEqual(s.toggle_vote(900, 10, 1), (1, 0))
+        self.assertEqual(s.toggle_vote(900, 10, -1), (0, 1))
+        self.assertEqual(s.toggle_vote(900, 10, -1), (0, 0))
+        rec = s.set_decision(900, "approved", staff_id=8, note="Shipped")
+        self.assertEqual(rec.status, "approved")
+
+        # Giveaways
+        g = GiveawayStore(self.conn)
+        g.create(message_id=901, guild_id=1, channel_id=301, host_id=8, prize="Nitro", winner_count=1, ends_at=1)
+        self.assertEqual(g.toggle_entry(901, 10), (True, 1))
+        self.assertEqual(g.toggle_entry(901, 11), (True, 2))
+        self.assertEqual(len(g.get_due()), 1)
+        finished, winners = g.finish(901)
+        self.assertTrue(finished.ended)
+        self.assertEqual(len(winners), 1)
+        self.assertIn(winners[0], (10, 11))
+
+        # Starboard
+        sb = StarboardStore(self.conn)
+        sb.update_config(1, channel_id=400, threshold=4, self_star=True)
+        sb.upsert_post(902, 1, 903, 5)
+        self.assertEqual(sb.get_post(902), (903, 5))
+
+        # AutoMod
+        am = AutoModStore(self.conn)
+        am.toggle_rule(1, "invites")
+        am.cycle_action(1)
+        self.assertTrue(am.get(1).invites)
+        self.assertEqual(am.get(1).action, "warn")
+
+        # Reminders
+        rem = ReminderStore(self.conn)
+        r1 = rem.create(user_id=7, channel_id=300, guild_id=1, note="Drink water", due_at=1)
+        self.assertEqual(len(rem.list_for_user(7)), 1)
+        self.assertEqual(len(rem.get_due()), 1)
+        self.assertTrue(rem.delete(r1.id, user_id=7))
+
+        # TempVC
+        vc = TempVCStore(self.conn)
+        vc.update_config(1, lobby_channel_id=500, default_limit=4)
+        vc.register_channel(501, 1, 7)
+        vc.set_owner(501, 9)
+        self.assertEqual(vc.get_channel(501).owner_id, 9)
+
+        # Sticky
+        st = StickyStore(self.conn)
+        st.set_sticky(channel_id=600, guild_id=1, title="Rules", content="Be nice")
+        self.assertTrue(st.get(600).enabled)
+        st.toggle(600)
+        self.assertFalse(st.get(600).enabled)
+        self.assertTrue(st.delete(600))
+
 
 class UtilityAndBotTests(unittest.TestCase):
     def test_utility_parsers(self):
@@ -166,7 +230,7 @@ class UtilityAndBotTests(unittest.TestCase):
             try:
                 loaded, failed = bot.loader.load_all()
                 self.assertEqual(failed, 0)
-                self.assertGreaterEqual(loaded, 11)
+                self.assertGreaterEqual(loaded, 19)
 
                 user_install_count = 0
                 for cmd in bot.pending_application_commands:
@@ -174,7 +238,7 @@ class UtilityAndBotTests(unittest.TestCase):
                     if payload.get("integration_types") and 1 in payload["integration_types"]:
                         self.assertIsNone(cmd.guild_ids)
                         user_install_count += 1
-                self.assertGreaterEqual(user_install_count, 18)
+                self.assertGreaterEqual(user_install_count, 20)
 
                 def _count_nodes(nodes: list[dict]) -> int:
                     total = 0
@@ -186,7 +250,7 @@ class UtilityAndBotTests(unittest.TestCase):
                             total += 1
                     return total
 
-                self.assertEqual(len(ui._REGISTRY), 15)
+                self.assertGreaterEqual(len(ui._REGISTRY), 23)
                 for cls in ui._REGISTRY.values():
                     v = cls(bot)
                     self.assertTrue(v.is_persistent(), f"{cls.__name__} must be persistent")
@@ -198,6 +262,9 @@ class UtilityAndBotTests(unittest.TestCase):
                         f"{cls.__name__} exceeded 40 CV2 components",
                     )
             finally:
+                # Cancel any background tasks started inside the test loop
+                for cog in list(bot.cogs.values()):
+                    cog.cog_unload()
                 bot.db.close()
 
         asyncio.run(_run())

@@ -8,10 +8,10 @@ This policy explains what data **Kazehara Aiko** ("Aiko") processes and stores w
 
 Aiko stores only the minimum operational state required for configured features:
 
-- **Server configuration**: Guild IDs, custom command prefixes, log channel IDs and enabled event toggles, mod-log channel IDs, self-role panel definitions, and ticket system settings/topics.
+- **Server configuration**: Guild IDs, custom command prefixes, log channel IDs and enabled event toggles, mod-log channel IDs, self-role panel definitions, ticket settings/topics, welcome/auto-role settings, starboard config, Auto-Mod rules/bypasses, Temp VC settings, and sticky messages.
 - **Moderation**: Case numbers, target/moderator user IDs, action type, reason, duration, timestamps, and warnings.
 - **Tickets**: Ticket channel IDs, opener/staff user IDs, topic, priority, open/close reasons, timestamps, and ticket blacklist entries. Transcripts are generated on demand from channel history and are not stored in Aiko's database.
-- **Tags**: Tag names, content, author user IDs, usage counts, and per-server tag prefixes.
+- **Community features**: Server tags, suggestions and user votes, active/ended giveaway entries and winners, starboard post mappings, and personal timed reminders (deleted automatically upon delivery or cancellation).
 - **Persistent UI**: Message IDs, channel IDs, and minimal view state needed to keep interactive panels working after restarts.
 
 ## Ephemeral In-Memory Data

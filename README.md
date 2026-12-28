@@ -71,8 +71,9 @@ uv run start.py --check
 ## Features
 
 - **Drop-in module loader** — Any `.py` file inside `modules/` (flat or nested) defining `setup(bot)` is discovered via AST and loaded automatically; `_`-prefixed helpers are ignored and hot-reloaded alongside their parent module.
-- **Hybrid slash + prefix commands** — Built on `discord.ext.bridge` with per-server customizable prefixes, `@mention` fallback, and short prefix aliases.
-- **Auto-renewing Components V2** — Subclasses of `ui.PersistentView` register automatically on boot, track live messages in SQLite, restore concurrently on restart, and refresh their own UI in place.
+- **Hybrid slash + prefix commands** — Built on `discord.ext.bridge` with per-server customizable prefixes, bare `@mention` help, short prefix aliases, and bot-wide safe `allowed_mentions`.
+- **Full Components V2 UI** — Multi-container cards, inline `Section` dashboards, `MediaGallery` image grids, inline `File` downloads, and `DesignerModal` forms (`RadioGroup`, `FileUpload`, `InputText`) that auto-register, persist across restarts, and refresh in place.
+- **Application emoji resolver** — Automatically syncs bot application and guild emojis (`core/emoji.py`) with permission checks and clean ASCII fallbacks whenever an icon isn't available.
 - **Global fuzzy argument parsing** — Members, roles, channels, and booleans resolve by mention, ID, exact/separator-normalized name (`modlog` -> `#mod-log`), prefix, substring, or high-confidence typo match, with ambiguity guards.
 - **Compound duration parser** — Parses natural durations like `10d20m4s`, `1w 2d 3h`, and `2hrs 30mins` across timeouts and slowmode.
 - **Single-file SQLite WAL storage** — Per-server prefixes, tickets, mod cases, warnings, log toggles, self-role panels, tags, and live views live in `data/aiko.db` with secondary indexes and clean WAL checkpoints on shutdown.
@@ -83,16 +84,16 @@ uv run start.py --check
 
 | Module | Commands | Summary |
 | :--- | :--- | :--- |
-| `mod` | `/ban`, `/fban`, `/unban`, `/kick`, `/timeout`, `/untimeout`, `/purge`, `/warn`, `/warnings`, `/delwarn`, `/clearwarns`, `/case`, `/modlog`, `/slowmode`, `/lock`, `/unlock` | Randomized ban confirmation challenges, instant force-ban, per-server case numbering, rich 2-embed mod logs with proof attachments, timeout-capped DM notices before ban/kick. |
-| `tickets` | `/ticket setup\|panel\|open\|add\|remove\|rename\|close` | 3-click setup panel, modal ticket creation, duplicate-ticket guard, claim/unclaim, close/reopen, and `.txt` transcript export. |
-| `tags` | `/tag [name]\|list\|create\|edit\|delete\|info\|prefix` | Paginated Components V2 tag browser, modal create/edit, per-server quick trigger prefix (e.g. `.rules`), and automatic reply forwarding. |
+| `mod` | `/ban`, `/fban`, `/unban`, `/kick`, `/timeout`, `/untimeout`, `/purge`, `/warn`, `/warnings`, `/delwarn`, `/clearwarns`, `/case`, `/modlog`, `/slowmode`, `/lock`, `/unlock` | Randomized ban confirmation challenges, instant force-ban, composable smart purge filters (`bots`, `"word"`, `links`, `@user`), per-server case numbering, multi-container CV2 mod logs with `MediaGallery` proof, and timeout-capped DM notices before ban/kick. |
+| `tickets` | `/ticket setup\|panel\|open\|add\|remove\|rename\|close` | 3-click setup panel, `RadioGroup` + `FileUpload` ticket modal, duplicate-ticket guard, claim/unclaim, close/reopen, and inline `File` `.txt` transcripts. |
+| `tags` | `/tag [name]\|list\|create\|edit\|delete\|info\|prefix` | Paginated CV2 tag browser with inline `Send` buttons, modal create/edit, per-server quick trigger prefix (e.g. `.rules`), and automatic reply forwarding. |
 | `roles` | `/role give\|remove\|toggle\|info`, `/selfrole setup\|panel` | Hierarchy-checked role commands and persistent multi-role self-assign dropdown panels. |
-| `logs` | `/logs setup\|channel\|disable` | Toggleable audit logs for deleted/edited messages, joins/leaves, role updates, voice state, and server changes. |
+| `logs` | `/logs setup\|channel\|disable` | Inline `Section` toggle dashboard for deleted/edited messages, joins/leaves, role updates, voice state, and server changes. |
 | `prefix` | `/prefix list\|add\|remove\|reset` | Per-server multi-prefix manager with interactive panel and modal input. |
-| `help` | `/help [query]` | Paginated Components V2 help browser showing active prefix, command groups, subcommand trees, aliases, and auto-detected permissions. |
-| `utility` | `/userinfo`, `/serverinfo`, `/avatar`, `/snipe` | Profile/server cards, full-size avatars, and a `Manage Messages`-only deleted message snipe cache. |
+| `help` | `/help [query]` | Per-category paginated CV2 help browser (and bare `@mention` trigger) showing active prefix, command details, aliases, and auto-detected permissions. |
+| `utility` | `/userinfo`, `/serverinfo`, `/avatar`, `/snipe` | CV2 profile/server cards, `MediaGallery` avatars (server + global) with inline `PNG · WEBP` links, and a `Manage Messages`-only CV2 snipe cache. |
 | `info` | `/ping`, `/info` | Latency check and auto-renewing runtime status card. |
-| `dev` | `/module list\|load\|unload\|reload\|sync` | Owner-only live hot-reloading and slash command syncing. |
+| `dev` | `/module list\|load\|unload\|reload\|sync\|emojis` | Owner-only paginated `Section` dashboard with per-module inline hot-reload, slash command sync, and live emoji refresh. |
 | `errors` | *(listeners)* | Global handler for slash, prefix, view, modal, and gateway event errors with short crash IDs and optional error channel reporting. |
 
 **[`^        back to top        ^`](#aiko)**
@@ -105,17 +106,24 @@ Drop a `.py` file anywhere under `modules/` (for example `modules/greet.py` or `
 import discord
 from discord.ext import bridge, commands
 
-from core import ui
+from core import emoji, ui
 
 
 class GreetView(ui.PersistentView):
     def build(self) -> None:
-        btn = discord.ui.Button(label="Refresh", custom_id="aiko:greet:refresh")
+        btn = discord.ui.Button(
+            label="Refresh",
+            emoji=emoji.obj("refresh"),
+            style=discord.ButtonStyle.secondary,
+            custom_id="aiko:greet:refresh",
+        )
         btn.callback = self._refresh
         self.add_item(
             discord.ui.Container(
-                discord.ui.TextDisplay("### ✦ Hello"),
-                discord.ui.ActionRow(btn),
+                discord.ui.Section(
+                    discord.ui.TextDisplay(f"### {emoji.get('sparkles')} Hello\nWelcome to the server."),
+                    accessory=btn,
+                ),
                 color=ui.ACCENT,
             )
         )
@@ -125,7 +133,6 @@ class GreetView(ui.PersistentView):
 
 
 class Greet(commands.Cog):
-    emoji = "👋"
     category = "Greet"
 
     def __init__(self, bot):

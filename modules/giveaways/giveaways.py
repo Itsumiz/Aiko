@@ -65,17 +65,17 @@ class Giveaways(commands.Cog):
 
     @giveaway.command(name="start", aliases=["create", "new"], description="Start a new giveaway.")
     @bridge.bridge_option("duration", str, description="Duration (e.g. 10m, 2h30m, 3d)")
-    @bridge.bridge_option("winners", int, description="Number of winners (1–20)", required=False, default=1)
     @bridge.bridge_option("prize", str, description="Prize description")
+    @bridge.bridge_option("winners", int, description="Number of winners (1–20)", required=False, default=1)
     @bridge.guild_only()
     @bridge.has_permissions(manage_guild=True)
     async def start(
         self,
         ctx: bridge.BridgeContext,
         duration: str,
-        winners: int = 1,
         *,
         prize: str,
+        winners: int = 1,
     ):
         try:
             delta = parse_duration(duration, min_seconds=10, max_seconds=30 * 86400)

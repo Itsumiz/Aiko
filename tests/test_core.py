@@ -232,9 +232,22 @@ class UtilityAndBotTests(unittest.TestCase):
                 self.assertEqual(failed, 0)
                 self.assertGreaterEqual(loaded, 19)
 
+                def _check_option_order(path: str, opts: list[dict]) -> None:
+                    seen_optional = False
+                    for opt in opts:
+                        if opt.get("type") in (1, 2):
+                            _check_option_order(f"{path} {opt['name']}", opt.get("options", []))
+                        else:
+                            required = bool(opt.get("required", False))
+                            if required and seen_optional:
+                                self.fail(f"{path}: required option '{opt['name']}' placed after optional option")
+                            if not required:
+                                seen_optional = True
+
                 user_install_count = 0
                 for cmd in bot.pending_application_commands:
                     payload = cmd.to_dict()
+                    _check_option_order(f"/{payload['name']}", payload.get("options", []))
                     if payload.get("integration_types") and 1 in payload["integration_types"]:
                         self.assertIsNone(cmd.guild_ids)
                         user_install_count += 1

@@ -97,6 +97,7 @@ class Dev(commands.Cog):
         aliases=["mod", "cog"],
         description="Hot-reload and manage bot modules.",
         invoke_without_command=True,
+        default_member_permissions=discord.Permissions(administrator=True),
     )
     @bridge.map_to("list", description="List all modules.")
     @commands.is_owner()

@@ -630,6 +630,27 @@ class Help(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
 
+    @commands.Cog.listener()
+    async def on_message(self, message: discord.Message):
+        if message.author.bot or not self.bot.user or not message.content:
+            return
+        content = message.content.strip()
+        if content not in (f"<@{self.bot.user.id}>", f"<@!{self.bot.user.id}>"):
+            return
+
+        guild_id = message.guild.id if message.guild else None
+        prefix = self.bot.db.get_prefixes(guild_id)[0]
+        await message.reply(
+            view=HelpView(
+                self.bot,
+                guild_id=guild_id,
+                prefix=prefix,
+                author_id=message.author.id,
+                page_index=0,
+            ),
+            mention_author=False,
+        )
+
     @bridge.bridge_command(
         name="help",
         aliases=["h", "cmds", "commands"],

@@ -286,6 +286,9 @@ class Moderation(commands.Cog):
         elif user.id == ctx.bot.user.id:
             return await ctx.respond(view=ui.err("I can't ban myself."), ephemeral=True)
 
+        if isinstance(ctx, bridge.BridgeApplicationContext):
+            await ctx.defer()
+
         attachments = await extract_prefix_attachments(getattr(ctx, "message", None), proof)
         dm_sent: bool | None = None
         if member is not None:
@@ -365,6 +368,9 @@ class Moderation(commands.Cog):
         if err := _check_target(ctx, member):
             return await ctx.respond(view=ui.err(err), ephemeral=True)
 
+        if isinstance(ctx, bridge.BridgeApplicationContext):
+            await ctx.defer()
+
         attachments = await extract_prefix_attachments(getattr(ctx, "message", None), proof)
         dm_sent = await notify_target_dm(
             member,
@@ -424,6 +430,8 @@ class Moderation(commands.Cog):
                 return await ctx.respond(view=ui.err(str(err)), ephemeral=True)
 
         pretty = format_duration(delta)
+        if is_slash:
+            await ctx.defer()
         attachments = await extract_prefix_attachments(getattr(ctx, "message", None), proof)
         await member.timeout_for(delta, reason=f"{ctx.author}: {reason}")
         dm_sent = await notify_target_dm(
@@ -540,6 +548,9 @@ class Moderation(commands.Cog):
     ):
         if err := _check_target(ctx, member):
             return await ctx.respond(view=ui.err(err), ephemeral=True)
+
+        if isinstance(ctx, bridge.BridgeApplicationContext):
+            await ctx.defer()
 
         attachments = await extract_prefix_attachments(getattr(ctx, "message", None), proof)
         store = get_mod_store(self.bot)

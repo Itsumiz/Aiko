@@ -26,8 +26,12 @@ class Tickets(commands.Cog):
     )
     @bridge.map_to("setup", description="Interactive ticket setup panel.")
     @bridge.guild_only()
-    @bridge.has_permissions(manage_guild=True)
     async def ticket(self, ctx: bridge.BridgeContext):
+        if not ctx.author.guild_permissions.manage_guild:
+            return await ctx.respond(
+                view=ui.err("Missing permissions: `manage_guild`."),
+                ephemeral=True,
+            )
         await ctx.respond(view=TicketSetupView(self.bot, guild_id=ctx.guild.id), ephemeral=True)
 
     @ticket.command(name="panel", aliases=["send"], description="Post an Open Ticket panel in this channel.")

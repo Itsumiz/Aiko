@@ -31,6 +31,12 @@ class Aiko(bridge.Bot):
             help_command=None,
             debug_guilds=config.GUILD_IDS or None,
             owner_ids=config.OWNER_IDS or None,
+            allowed_mentions=discord.AllowedMentions(
+                everyone=False,
+                roles=False,
+                users=True,
+                replied_user=False,
+            ),
         )
         self.loader = ModuleLoader(self)
         self.started_at = datetime.now(UTC)

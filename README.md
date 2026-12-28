@@ -2,6 +2,8 @@
 
 <div align="center">
 
+<img src="assets/aiko.webp" alt="Aiko" width="128">
+
 <h1>Aiko</h1>
 
 <p>A modular, hybrid Discord server bot built with Pycord, Components V2, and SQLite.</p>

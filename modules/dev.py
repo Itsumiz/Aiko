@@ -106,15 +106,29 @@ class ModulesView(ui.PersistentView):
         await interaction.response.send_message(view=ui.err("Owner only."), ephemeral=True)
         return False
 
-    def _current_page(self) -> int:
-        return int(self.state.get("page_index") or 0)
+    def _current_page(self, interaction: discord.Interaction | None = None) -> int:
+        if "page_index" in self.state:
+            return int(self.state["page_index"] or 0)
+        if interaction and interaction.message:
+            stack = list(interaction.message.components or [])
+            while stack:
+                comp = stack.pop()
+                if getattr(comp, "custom_id", None) == "aiko:dev:indicator":
+                    label = getattr(comp, "label", "") or ""
+                    if "/" in label:
+                        left = label.split("/", 1)[0].strip()
+                        if left.isdigit():
+                            return max(0, int(left) - 1)
+                for child in getattr(comp, "children", None) or getattr(comp, "items", None) or ():
+                    stack.append(child)
+        return 0
 
     def _make_row_reload(self, slot: int):
         async def _cb(interaction: discord.Interaction) -> None:
             if not await self._check_owner(interaction):
                 return
             discovered = sorted(self.bot.loader.discover())
-            idx = self._current_page()
+            idx = self._current_page(interaction)
             chunk = discovered[idx * MODS_PER_PAGE : (idx + 1) * MODS_PER_PAGE]
             if slot >= len(chunk):
                 return await self.renew(interaction, page_index=0, status="refreshed")
@@ -131,26 +145,26 @@ class ModulesView(ui.PersistentView):
     async def _on_prev(self, interaction: discord.Interaction) -> None:
         if not await self._check_owner(interaction):
             return
-        await self.renew(interaction, page_index=max(0, self._current_page() - 1), status=None)
+        await self.renew(interaction, page_index=max(0, self._current_page(interaction) - 1), status=None)
 
     async def _on_next(self, interaction: discord.Interaction) -> None:
         if not await self._check_owner(interaction):
             return
-        await self.renew(interaction, page_index=self._current_page() + 1, status=None)
+        await self.renew(interaction, page_index=self._current_page(interaction) + 1, status=None)
 
     async def _on_reload_all(self, interaction: discord.Interaction) -> None:
         if not await self._check_owner(interaction):
             return
         ok, bad = self.bot.loader.reload_all()
         note = f"reloaded {len(ok)}" + (f" · {len(bad)} failed" if bad else "")
-        await self.renew(interaction, page_index=self._current_page(), status=note)
+        await self.renew(interaction, page_index=self._current_page(interaction), status=note)
 
     async def _on_sync(self, interaction: discord.Interaction) -> None:
         if not await self._check_owner(interaction):
             return
         await interaction.response.defer()
         await self.bot.sync_commands()
-        await self.renew(interaction, page_index=self._current_page(), status="commands synced")
+        await self.renew(interaction, page_index=self._current_page(interaction), status="commands synced")
 
 
 class Dev(commands.Cog):

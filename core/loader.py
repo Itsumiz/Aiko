@@ -93,6 +93,10 @@ class ModuleLoader:
         helpers.sort(key=lambda n: (0 if "store" in n else 1, n))
         for mod_name in helpers:
             ui.unregister_module_views(mod_name)
+            # Evict any cached store instances attached to bot from the reloaded module
+            for attr, val in list(self.bot.__dict__.items()):
+                if attr.endswith("_store") and type(val).__module__ == mod_name:
+                    delattr(self.bot, attr)
             importlib.reload(sys.modules[mod_name])
 
     def reload(self, name: str) -> None:

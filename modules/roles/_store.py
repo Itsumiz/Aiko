@@ -31,9 +31,19 @@ class SelfRoleStore:
                 guild_id    INTEGER NOT NULL,
                 title       TEXT NOT NULL,
                 description TEXT NOT NULL,
-                role_ids    TEXT NOT NULL
+                role_ids    TEXT NOT NULL,
+                message_id  INTEGER
             );
             """
+        )
+        cols = {
+            row[1]
+            for row in self.conn.execute("PRAGMA table_info(selfrole_panels)").fetchall()
+        }
+        if "message_id" not in cols:
+            self.conn.execute("ALTER TABLE selfrole_panels ADD COLUMN message_id INTEGER")
+        self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_selfrole_panels_message ON selfrole_panels (message_id)"
         )
         self.conn.commit()
 
@@ -103,6 +113,25 @@ class SelfRoleStore:
             "SELECT panel_id, guild_id, title, description, role_ids "
             "FROM selfrole_panels WHERE panel_id = ?",
             (panel_id,),
+        ).fetchone()
+        if not row:
+            return None
+        return RolePanelData(row[0], row[1], row[2], row[3], json.loads(row[4]))
+
+    def bind_message(self, panel_id: int, message_id: int) -> None:
+        self.conn.execute(
+            "UPDATE selfrole_panels SET message_id = ? WHERE panel_id = ?",
+            (message_id, panel_id),
+        )
+        self.conn.commit()
+
+    def get_panel_by_message(self, message_id: int | None) -> RolePanelData | None:
+        if not message_id:
+            return None
+        row = self.conn.execute(
+            "SELECT panel_id, guild_id, title, description, role_ids "
+            "FROM selfrole_panels WHERE message_id = ?",
+            (message_id,),
         ).fetchone()
         if not row:
             return None

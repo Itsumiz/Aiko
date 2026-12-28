@@ -30,7 +30,7 @@
 
 Aiko is a lightweight, self-hosted Discord server bot designed around drop-in modules and zero package clutter. Every command works as both a slash command and a per-server prefix command, interactive panels use Discord Components V2 that auto-renew across restarts, and all state lives in a single SQLite WAL database.
 
-By the numbers: **11 modules**, **44 application commands** (18 user-installable across DMs & external servers), **14 persistent views**, **2 runtime dependencies** (`py-cord` and `python-dotenv`), **0 `__init__.py` files**, and **~50 MB RAM** in production.
+By the numbers: **11 modules**, **44 application commands** (18 user-installable across DMs & external servers), **15 persistent views**, **2 runtime dependencies** (`py-cord` and `python-dotenv`), **0 `__init__.py` files**, and **~50 MB RAM** in production.
 
 ## Quick Start
 
@@ -85,7 +85,7 @@ uv run start.py --check
 | Module | Commands | Summary |
 | :--- | :--- | :--- |
 | `mod` | `/ban`, `/fban`, `/unban`, `/kick`, `/timeout`, `/untimeout`, `/purge`, `/warn`, `/warnings`, `/delwarn`, `/clearwarns`, `/case`, `/modlog`, `/slowmode`, `/lock`, `/unlock` | Randomized ban confirmation challenges, instant force-ban, composable smart purge filters (`bots`, `"word"`, `links`, `@user`), per-server case numbering, multi-container CV2 mod logs with `MediaGallery` proof, and timeout-capped DM notices before ban/kick. |
-| `tickets` | `/ticket setup\|panel\|open\|add\|remove\|rename\|close` | 3-click setup panel, `RadioGroup` + `FileUpload` ticket modal, duplicate-ticket guard, claim/unclaim, close/reopen, and inline `File` `.txt` transcripts. |
+| `tickets` | `/ticket setup\|panel\|open\|add\|remove\|rename\|claim\|transfer\|priority\|close\|list\|stats\|topic\|blacklist` | Custom topics with per-topic staff roles/categories, `RadioGroup` + `FileUpload` modal, priority levels, close-with-reason + DM transcripts, active ticket browser, staff stats, and ticket blacklist. |
 | `tags` | `/tag [name]\|list\|create\|edit\|delete\|info\|prefix` | Paginated CV2 tag browser with inline `Send` buttons, modal create/edit, per-server quick trigger prefix (e.g. `.rules`), and automatic reply forwarding. |
 | `roles` | `/role give\|remove\|toggle\|info`, `/selfrole setup\|panel` | Hierarchy-checked role commands and persistent multi-role self-assign dropdown panels. |
 | `logs` | `/logs setup\|channel\|disable` | Inline `Section` toggle dashboard for deleted/edited messages, joins/leaves, role updates, voice state, and server changes. |
@@ -177,10 +177,10 @@ Copy `.env.example` to `.env`:
 
 ## Contributing
 
-Bug reports, feature ideas, and pull requests are welcome via [GitHub Issues](https://github.com/Itsumiz/Aiko/issues). Keep modules self-contained inside `modules/`, avoid unnecessary dependencies, and run `uv run start.py --check` before opening a PR.
+Bug reports, feature ideas, and pull requests are welcome via [GitHub Issues](https://github.com/Itsumiz/Aiko/issues). Keep modules self-contained inside `modules/`, avoid unnecessary dependencies, and run `uv run start.py --check && uv run python -m unittest discover -s tests` before opening a PR.
 
-## License
+## Privacy & License
 
-Released under the [MIT License](LICENSE).
+See [PRIVACY.md](PRIVACY.md) for what data Aiko stores and how to request removal. Released under the [MIT License](LICENSE).
 
 **[`^        back to top        ^`](#aiko)**

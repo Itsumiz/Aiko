@@ -1,6 +1,6 @@
 import random
 import re
-from collections import deque
+from collections import OrderedDict, deque
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -11,6 +11,8 @@ from core import emoji, ui
 from modules.utility import _cards
 
 _DICE_RE = re.compile(r"^(\d*)d(\d+)([+-]\d+)?$", re.I)
+MAX_SNIPE_CHANNELS = 250
+MAX_SNIPE_CHARS = 1800
 
 
 @dataclass(slots=True)
@@ -30,7 +32,7 @@ class Utility(commands.Cog):
 
     def __init__(self, bot):
         self.bot = bot
-        self._snipes: dict[int, deque[SnipedMessage]] = {}
+        self._snipes: OrderedDict[int, deque[SnipedMessage]] = OrderedDict()
 
     def _resolve_target(
         self,
@@ -62,7 +64,16 @@ class Utility(commands.Cog):
         if not message.content and not message.attachments:
             return
 
-        bucket = self._snipes.setdefault(message.channel.id, deque(maxlen=10))
+        cid = message.channel.id
+        bucket = self._snipes.get(cid)
+        if bucket is None:
+            bucket = deque(maxlen=10)
+            self._snipes[cid] = bucket
+            if len(self._snipes) > MAX_SNIPE_CHANNELS:
+                self._snipes.popitem(last=False)
+        else:
+            self._snipes.move_to_end(cid)
+
         bucket.appendleft(
             SnipedMessage(
                 author_name=message.author.name,
@@ -475,6 +486,8 @@ class Utility(commands.Cog):
         ]
 
         body = item.content or "*no text*"
+        if len(body) > MAX_SNIPE_CHARS:
+            body = body[: MAX_SNIPE_CHARS - 3].rstrip() + "..."
         if other_links:
             body += "\n\n" + "\n".join(other_links)
 

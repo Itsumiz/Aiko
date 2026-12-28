@@ -164,15 +164,6 @@ class SmartUser(commands.Converter):
             if found:
                 return found
 
-        found = smart_match(
-            argument,
-            ctx.bot.users,
-            keys=lambda u: [u.name, u.display_name, u.global_name or ""],
-            display=lambda u: f"`@{u.name}`",
-            kind="user",
-        )
-        if found:
-            return found
         raise commands.UserNotFound(argument)
 
 

@@ -157,6 +157,7 @@ class SelfRoleSetupView(ui.PersistentView):
             panel_id=panel.panel_id,
         )
         msg = await interaction.channel.send(view=view)
+        store.bind_message(panel.panel_id, msg.id)
         view.track(msg)
         await interaction.response.send_message(
             view=ui.ok("Self-role panel posted."),
@@ -218,31 +219,68 @@ class SelfRolePanelView(ui.PersistentView):
         if not interaction.guild or not isinstance(interaction.user, discord.Member):
             return
 
+        await interaction.response.defer(ephemeral=True)
+        store = get_role_store(self.bot)
+        panel = store.get_panel(self.state.get("panel_id"))
+        if panel is None and interaction.message:
+            panel = store.get_panel_by_message(interaction.message.id)
+        if panel is None or panel.guild_id != interaction.guild_id:
+            return await interaction.followup.send(
+                view=ui.err("This self-role panel is no longer active."),
+                ephemeral=True,
+            )
+
+        allowed_ids = set(panel.role_ids)
         values = interaction.data.get("values", []) if interaction.data else []
         bot_top = interaction.guild.me.top_role
 
-        added: list[str] = []
-        removed: list[str] = []
+        to_add: list[discord.Role] = []
+        to_remove: list[discord.Role] = []
         failed: list[str] = []
 
         for raw_id in values:
             if not raw_id.isdigit() or raw_id == "0":
                 continue
-            role = interaction.guild.get_role(int(raw_id))
+            rid = int(raw_id)
+            if rid not in allowed_ids:
+                continue
+            role = interaction.guild.get_role(rid)
             if not role or role.managed or role.is_default() or role >= bot_top:
                 if role:
                     failed.append(role.name)
                 continue
 
+            if role in interaction.user.roles:
+                to_remove.append(role)
+            else:
+                to_add.append(role)
+
+        added: list[str] = []
+        removed: list[str] = []
+
+        if to_add:
             try:
-                if role in interaction.user.roles:
-                    await interaction.user.remove_roles(role, reason="Self-role toggle")
-                    removed.append(role.mention)
-                else:
-                    await interaction.user.add_roles(role, reason="Self-role toggle")
-                    added.append(role.mention)
+                await interaction.user.add_roles(*to_add, reason="Self-role toggle")
+                added.extend(r.mention for r in to_add)
             except discord.Forbidden:
-                failed.append(role.name)
+                for r in to_add:
+                    try:
+                        await interaction.user.add_roles(r, reason="Self-role toggle")
+                        added.append(r.mention)
+                    except discord.Forbidden:
+                        failed.append(r.name)
+
+        if to_remove:
+            try:
+                await interaction.user.remove_roles(*to_remove, reason="Self-role toggle")
+                removed.extend(r.mention for r in to_remove)
+            except discord.Forbidden:
+                for r in to_remove:
+                    try:
+                        await interaction.user.remove_roles(r, reason="Self-role toggle")
+                        removed.append(r.mention)
+                    except discord.Forbidden:
+                        failed.append(r.name)
 
         parts: list[str] = []
         if added:
@@ -254,4 +292,4 @@ class SelfRolePanelView(ui.PersistentView):
 
         text = "\n".join(parts) if parts else "No roles changed."
         view = ui.ok(text) if (added or removed) else ui.warn(text)
-        await interaction.response.send_message(view=view, ephemeral=True)
+        await interaction.followup.send(view=view, ephemeral=True)

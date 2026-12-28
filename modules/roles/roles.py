@@ -155,6 +155,7 @@ class Roles(commands.Cog):
         )
         view = SelfRolePanelView(self.bot, guild_id=ctx.guild.id, panel_id=panel.panel_id)
         msg = await ctx.channel.send(view=view)
+        store.bind_message(panel.panel_id, msg.id)
         view.track(msg)
         await ctx.respond(view=ui.ok("Self-role panel posted."), ephemeral=True)
 

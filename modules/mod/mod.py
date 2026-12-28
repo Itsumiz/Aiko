@@ -127,14 +127,14 @@ async def _build_purge_predicate(
                 include_pinned = True
                 labels.append("including pinned")
             else:
-                # Try smart member match first; if not a member, treat as plain word filter
+                # Try smart member match first; if not found or ambiguous, treat as plain word filter
                 try:
                     found_member = await SmartMember().convert(ctx, tok)
                     target_member = found_member
                     mid = found_member.id
                     predicates.append(lambda m, mid=mid: m.author.id == mid)
                     labels.append(f"from {found_member.mention}")
-                except commands.MemberNotFound:
+                except (commands.MemberNotFound, commands.BadArgument):
                     needle = low
                     predicates.append(lambda m, n=needle: n in (m.content or "").lower())
                     labels.append(f'containing `"{tok}"`')

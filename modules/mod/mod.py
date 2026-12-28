@@ -7,6 +7,7 @@ from core.time import format_duration, parse_duration
 from modules.mod._store import get_mod_store
 from modules.mod._views import (
     ACTION_STYLE,
+    BanConfirmView,
     ModLogSetupView,
     build_case_embeds,
     dispatch_case_log,
@@ -200,7 +201,7 @@ class Moderation(commands.Cog):
 
     # --- Moderation actions ---
 
-    @bridge.bridge_command(aliases=["b"], description="Ban a member from the server.")
+    @bridge.bridge_command(aliases=["b"], description="Ban a member (requires confirmation challenge).")
     @bridge.bridge_option("member", discord.Member, description="Member to ban")
     @bridge.bridge_option("reason", str, description="Reason", required=False, default="No reason provided")
     @bridge.guild_only()
@@ -215,9 +216,58 @@ class Moderation(commands.Cog):
         if err := _check_target(ctx, member):
             return await ctx.respond(view=ui.err(err), ephemeral=True)
 
-        await member.ban(reason=f"{ctx.author}: {reason}")
-        case = await self._record_case(ctx, "ban", member.id, reason)
-        await ctx.respond(view=ui.ok(f"Banned {member.mention} (`Case #{case.case_id}`) · `{reason}`"))
+        preloaded = await extract_prefix_attachments(getattr(ctx, "message", None))
+
+        async def _confirm(interaction: discord.Interaction) -> None:
+            await interaction.response.defer()
+            await member.ban(reason=f"{ctx.author}: {reason}")
+            case = await self._record_case(
+                ctx,
+                "ban",
+                member.id,
+                reason,
+                preloaded_attachments=preloaded,
+            )
+            await interaction.edit_original_response(
+                view=ui.ok(f"Banned {member.mention} (`Case #{case.case_id}`) · `{reason}`")
+            )
+
+        view = BanConfirmView(
+            author_id=ctx.author.id,
+            target=member,
+            reason=reason,
+            on_confirm=_confirm,
+        )
+        res = await ctx.respond(view=view)
+        if hasattr(res, "original_response"):
+            view.source_message = await res.original_response()
+        elif isinstance(res, discord.Message):
+            view.source_message = res
+
+    @bridge.bridge_command(aliases=["forceban", "fb"], description="Force-ban a user immediately without confirmation.")
+    @bridge.bridge_option("user", discord.User, description="Member or user ID to force-ban")
+    @bridge.bridge_option("reason", str, description="Reason", required=False, default="No reason provided")
+    @bridge.guild_only()
+    @bridge.has_permissions(ban_members=True)
+    async def fban(
+        self,
+        ctx: bridge.BridgeContext,
+        user: discord.User,
+        *,
+        reason: str = "No reason provided",
+    ):
+        member = ctx.guild.get_member(user.id)
+        if member is not None:
+            if err := _check_target(ctx, member):
+                return await ctx.respond(view=ui.err(err), ephemeral=True)
+        elif user.id == ctx.author.id:
+            return await ctx.respond(view=ui.err("You can't ban yourself."), ephemeral=True)
+        elif user.id == ctx.bot.user.id:
+            return await ctx.respond(view=ui.err("I can't ban myself."), ephemeral=True)
+
+        await ctx.guild.ban(user, reason=f"{ctx.author}: {reason}")
+        case = await self._record_case(ctx, "ban", user.id, reason)
+        await ctx.respond(view=ui.ok(f"Force-banned {user.mention} (`Case #{case.case_id}`) · `{reason}`"))
 
     @bridge.bridge_command(aliases=["ub"], description="Unban a user by ID or name.")
     @bridge.bridge_option("user", str, description="User ID or username to unban")

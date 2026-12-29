@@ -204,13 +204,22 @@ class Moderation(commands.Cog):
 
     # --- Mod log setup ---
 
+    async def _modlog_main(
+        self,
+        ctx: bridge.BridgeContext,
+        channel: discord.TextChannel | None = None,
+    ):
+        if channel is not None:
+            get_mod_store(self.bot).set_modlog_channel(ctx.guild.id, channel.id)
+            return await ctx.respond(view=ui.ok(f"Mod log channel set to {channel.mention}."))
+        await ctx.respond(view=ModLogSetupView(self.bot, guild_id=ctx.guild.id), ephemeral=True)
+
     @bridge.bridge_group(
         name="modlog",
         aliases=["ml"],
         description="Configure dedicated moderation log channel.",
         invoke_without_command=True,
     )
-    @bridge.map_to("setup", description="Interactive mod-log setup panel.")
     @bridge.bridge_option(
         "channel",
         discord.TextChannel,
@@ -225,10 +234,24 @@ class Moderation(commands.Cog):
         ctx: bridge.BridgeContext,
         channel: discord.TextChannel | None = None,
     ):
-        if channel is not None:
-            get_mod_store(self.bot).set_modlog_channel(ctx.guild.id, channel.id)
-            return await ctx.respond(view=ui.ok(f"Mod log channel set to {channel.mention}."))
-        await ctx.respond(view=ModLogSetupView(self.bot, guild_id=ctx.guild.id), ephemeral=True)
+        await self._modlog_main(ctx, channel)
+
+    @modlog.command(name="setup", description="Interactive mod-log setup panel.")
+    @bridge.bridge_option(
+        "channel",
+        discord.TextChannel,
+        description="Channel to set directly (optional)",
+        required=False,
+        default=None,
+    )
+    @bridge.guild_only()
+    @bridge.has_permissions(manage_guild=True)
+    async def modlog_setup(
+        self,
+        ctx: bridge.BridgeContext,
+        channel: discord.TextChannel | None = None,
+    ):
+        await self._modlog_main(ctx, channel)
 
     @modlog.command(name="channel", aliases=["set"], description="Set the mod-log channel.")
     @bridge.bridge_option("channel", discord.TextChannel, description="Mod-log channel")
@@ -247,23 +270,32 @@ class Moderation(commands.Cog):
 
     # --- Case management ---
 
-    @bridge.bridge_group(
-        name="case",
-        aliases=["c", "cases"],
-        description="View, search, edit, or delete moderation cases.",
-        invoke_without_command=True,
-    )
-    @bridge.map_to("view", description="View a moderation case by number.")
-    @bridge.bridge_option("number", int, description="Case number", required=False, default=None)
-    @bridge.guild_only()
-    @bridge.has_permissions(moderate_members=True)
-    async def case(self, ctx: bridge.BridgeContext, number: int | None = None):
+    async def _case_main(self, ctx: bridge.BridgeContext, number: int | None = None):
         if number is None:
             return await self._send_case_list(ctx, None)
         record = get_mod_store(self.bot).get_case(ctx.guild.id, number)
         if not record:
             return await ctx.respond(view=ui.err(f"Case `#{number}` not found."), ephemeral=True)
         await ctx.respond(view=build_case_view(self.bot, ctx.guild, record, include_jump=True))
+
+    @bridge.bridge_group(
+        name="case",
+        aliases=["c", "cases"],
+        description="View, search, edit, or delete moderation cases.",
+        invoke_without_command=True,
+    )
+    @bridge.bridge_option("number", int, description="Case number", required=False, default=None)
+    @bridge.guild_only()
+    @bridge.has_permissions(moderate_members=True)
+    async def case(self, ctx: bridge.BridgeContext, number: int | None = None):
+        await self._case_main(ctx, number)
+
+    @case.command(name="view", description="View a moderation case by number.")
+    @bridge.bridge_option("number", int, description="Case number", required=False, default=None)
+    @bridge.guild_only()
+    @bridge.has_permissions(moderate_members=True)
+    async def case_view(self, ctx: bridge.BridgeContext, number: int | None = None):
+        await self._case_main(ctx, number)
 
     async def _send_case_list(
         self,

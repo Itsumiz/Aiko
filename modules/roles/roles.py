@@ -28,16 +28,7 @@ class Roles(commands.Cog):
 
     # --- Direct role management ---
 
-    @bridge.bridge_group(
-        name="role",
-        aliases=["r"],
-        description="Give, remove, toggle, or inspect roles.",
-        invoke_without_command=True,
-    )
-    @bridge.map_to("info", description="Show info about a role.")
-    @bridge.guild_only()
-    @bridge.bridge_option("role", discord.Role, description="Role to inspect")
-    async def role(self, ctx: bridge.BridgeContext, role: discord.Role):
+    async def _role_main(self, ctx: bridge.BridgeContext, role: discord.Role):
         created = discord.utils.format_dt(role.created_at, style="R")
         color = role.color.value if role.color.value else ui.ACCENT
         flags = []
@@ -58,6 +49,23 @@ class Roles(commands.Cog):
                 footer=f"ID {role.id}",
             )
         )
+
+    @bridge.bridge_group(
+        name="role",
+        aliases=["r"],
+        description="Give, remove, toggle, or inspect roles.",
+        invoke_without_command=True,
+    )
+    @bridge.guild_only()
+    @bridge.bridge_option("role", discord.Role, description="Role to inspect")
+    async def role(self, ctx: bridge.BridgeContext, role: discord.Role):
+        await self._role_main(ctx, role)
+
+    @role.command(name="info", description="Show info about a role.")
+    @bridge.guild_only()
+    @bridge.bridge_option("role", discord.Role, description="Role to inspect")
+    async def role_info(self, ctx: bridge.BridgeContext, role: discord.Role):
+        await self._role_main(ctx, role)
 
     @role.command(name="give", aliases=["add", "+"], description="Give a role to a member.")
     @bridge.bridge_option("member", discord.Member, description="Target member")
@@ -122,17 +130,25 @@ class Roles(commands.Cog):
 
     # --- Persistent self-role panels ---
 
+    async def _selfrole_main(self, ctx: bridge.BridgeContext):
+        await ctx.respond(view=SelfRoleSetupView(self.bot, guild_id=ctx.guild.id), ephemeral=True)
+
     @bridge.bridge_group(
         name="selfrole",
         aliases=["sr", "rr"],
         description="Build and post persistent self-role panels.",
         invoke_without_command=True,
     )
-    @bridge.map_to("setup", description="Interactive self-role panel builder.")
     @bridge.guild_only()
     @bridge.has_permissions(manage_roles=True)
     async def selfrole(self, ctx: bridge.BridgeContext):
-        await ctx.respond(view=SelfRoleSetupView(self.bot, guild_id=ctx.guild.id), ephemeral=True)
+        await self._selfrole_main(ctx)
+
+    @selfrole.command(name="setup", description="Interactive self-role panel builder.")
+    @bridge.guild_only()
+    @bridge.has_permissions(manage_roles=True)
+    async def selfrole_setup(self, ctx: bridge.BridgeContext):
+        await self._selfrole_main(ctx)
 
     @selfrole.command(name="panel", aliases=["post"], description="Post the current self-role panel here.")
     @bridge.bridge_option("title", str, description="Optional title override", required=False, default=None)

@@ -142,6 +142,10 @@ class AutoMod(commands.Cog):
         if violation:
             await self._enforce(cfg, message, violation)
 
+    async def _automod_main(self, ctx: bridge.BridgeContext):
+        await ctx.respond(view=AutoModSetupView(self.bot, guild_id=ctx.guild.id), ephemeral=True)
+
+
     @bridge.bridge_group(
         name="automod",
         aliases=["am"],
@@ -149,11 +153,16 @@ class AutoMod(commands.Cog):
         invoke_without_command=True,
         default_member_permissions=discord.Permissions(manage_guild=True),
     )
-    @bridge.map_to("setup", description="Interactive Auto-Mod rule dashboard.")
     @bridge.guild_only()
     @bridge.has_permissions(manage_guild=True)
     async def automod(self, ctx: bridge.BridgeContext):
-        await ctx.respond(view=AutoModSetupView(self.bot, guild_id=ctx.guild.id), ephemeral=True)
+        await self._automod_main(ctx)
+
+    @automod.command(name="setup", description="Interactive Auto-Mod rule dashboard.")
+    @bridge.guild_only()
+    @bridge.has_permissions(manage_guild=True)
+    async def automod_setup(self, ctx: bridge.BridgeContext):
+        await self._automod_main(ctx)
 
 
 def setup(bot):

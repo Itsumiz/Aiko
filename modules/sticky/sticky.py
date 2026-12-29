@@ -78,17 +78,7 @@ class Sticky(commands.Cog):
             return
         self._pending[message.channel.id] = asyncio.create_task(self._repost(message.channel))
 
-    @bridge.bridge_group(
-        name="sticky",
-        aliases=["stick"],
-        description="Keep a Components V2 notice pinned at the bottom of a channel.",
-        invoke_without_command=True,
-        default_member_permissions=discord.Permissions(manage_messages=True),
-    )
-    @bridge.map_to("list", description="List sticky messages in this server.")
-    @bridge.guild_only()
-    @bridge.has_permissions(manage_messages=True)
-    async def sticky(self, ctx: bridge.BridgeContext):
+    async def _sticky_main(self, ctx: bridge.BridgeContext):
         items = get_sticky_store(self.bot).list_guild(ctx.guild.id)
         if not items:
             return await ctx.respond(
@@ -103,6 +93,24 @@ class Sticky(commands.Cog):
             view=ui.card(f"{emoji.get('sticky')} Sticky Messages ({len(items)})", "\n".join(lines)),
             ephemeral=True,
         )
+
+    @bridge.bridge_group(
+        name="sticky",
+        aliases=["stick"],
+        description="Keep a Components V2 notice pinned at the bottom of a channel.",
+        invoke_without_command=True,
+        default_member_permissions=discord.Permissions(manage_messages=True),
+    )
+    @bridge.guild_only()
+    @bridge.has_permissions(manage_messages=True)
+    async def sticky(self, ctx: bridge.BridgeContext):
+        await self._sticky_main(ctx)
+
+    @sticky.command(name="list", description="List sticky messages in this server.")
+    @bridge.guild_only()
+    @bridge.has_permissions(manage_messages=True)
+    async def sticky_list(self, ctx: bridge.BridgeContext):
+        await self._sticky_main(ctx)
 
     @sticky.command(name="set", aliases=["edit", "add"], description="Set or edit this channel's sticky message.")
     @bridge.bridge_option("content", str, description="Sticky content (omit in slash for modal)", required=False, default=None)

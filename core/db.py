@@ -38,6 +38,8 @@ class Database:
                 view_key   TEXT NOT NULL,
                 state      TEXT NOT NULL DEFAULT '{}'
             );
+            CREATE INDEX IF NOT EXISTS idx_live_views_channel
+                ON live_views (channel_id);
             """
         )
         cols = {

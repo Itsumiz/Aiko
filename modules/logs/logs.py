@@ -21,13 +21,22 @@ class Logs(commands.Cog):
         self.bot = bot
         get_log_store(bot)
 
+    async def _logs_main(
+        self,
+        ctx: bridge.BridgeContext,
+        channel: discord.TextChannel | None = None,
+    ):
+        if channel is not None:
+            get_log_store(self.bot).set_channel(ctx.guild.id, channel.id)
+            return await ctx.respond(view=ui.ok(f"Logs will be sent to {channel.mention}."))
+        await ctx.respond(view=LogSetupView(self.bot, guild_id=ctx.guild.id), ephemeral=True)
+
     @bridge.bridge_group(
         name="logs",
         aliases=["log"],
         description="Configure server audit logs.",
         invoke_without_command=True,
     )
-    @bridge.map_to("setup", description="Interactive server log setup panel.")
     @bridge.bridge_option(
         "channel",
         discord.TextChannel,
@@ -42,10 +51,24 @@ class Logs(commands.Cog):
         ctx: bridge.BridgeContext,
         channel: discord.TextChannel | None = None,
     ):
-        if channel is not None:
-            get_log_store(self.bot).set_channel(ctx.guild.id, channel.id)
-            return await ctx.respond(view=ui.ok(f"Logs will be sent to {channel.mention}."))
-        await ctx.respond(view=LogSetupView(self.bot, guild_id=ctx.guild.id), ephemeral=True)
+        await self._logs_main(ctx, channel)
+
+    @logs.command(name="setup", description="Interactive server log setup panel.")
+    @bridge.bridge_option(
+        "channel",
+        discord.TextChannel,
+        description="Channel to set directly (optional)",
+        required=False,
+        default=None,
+    )
+    @bridge.guild_only()
+    @bridge.has_permissions(manage_guild=True)
+    async def logs_setup(
+        self,
+        ctx: bridge.BridgeContext,
+        channel: discord.TextChannel | None = None,
+    ):
+        await self._logs_main(ctx, channel)
 
     @logs.command(name="channel", aliases=["set"], description="Set the server log channel.")
     @bridge.bridge_option("channel", discord.TextChannel, description="Channel to send logs to")

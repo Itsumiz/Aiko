@@ -270,6 +270,9 @@ def _resolve_query(bot, query: str) -> tuple[str, CategoryMeta | commands.Comman
     if len(parts) == 2:
         parent = bot.get_command(parts[0])
         if isinstance(parent, commands.Group):
+            sub = parent.get_command(parts[1])
+            if sub and not sub.hidden:
+                return ("command", sub)
             mapped, _ = _mapped_subcommand(parent)
             if mapped and mapped.lower() == parts[1]:
                 return ("command", parent)

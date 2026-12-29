@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
+import discord
 from discord.ext.bridge import BridgeApplicationContext
 from discord.ext.bridge.core import BridgeSlashCommand
 
@@ -38,6 +39,8 @@ GROUPS = [
     ("Tickets", "ticket", "setup"),
     ("Welcome", "welcome", "setup"),
     ("AutoMod", "automod", "setup"),
+    ("RoleStudio", "roles", "studio"),
+    ("Verify", "verify", "setup"),
 ]
 
 
@@ -52,7 +55,12 @@ def _make_ctx(bot, data):
     )
     guild = SimpleNamespace(id=GUILD_ID, name="TestGuild")
     user = SimpleNamespace(id=999, guild_permissions=perms)
-    channel = SimpleNamespace(id=222, guild=guild)
+    channel = SimpleNamespace(
+        id=222,
+        guild=guild,
+        type=discord.ChannelType.text,
+        permissions_for=lambda _u: perms,
+    )
     interaction = SimpleNamespace(
         _state=bot._connection,
         data=data,
@@ -153,6 +161,27 @@ class SlashGroupTests(unittest.TestCase):
                 {"options": [{"name": "setup", "type": 1, "options": []}]},
             )
             await self._group("TempVC", "tempvc").slash_variant._invoke(ctx)
+            return calls
+
+        calls = asyncio.run(run())
+        self.assertEqual(len(calls), 1)
+
+    def test_roles_studio_slash_dispatch(self):
+        async def run():
+            ctx, calls = _make_ctx(
+                self.bot,
+                {"options": [{"name": "studio", "type": 1, "options": []}]},
+            )
+            await self._group("RoleStudio", "roles").slash_variant._invoke(ctx)
+            return calls
+
+        calls = asyncio.run(run())
+        self.assertEqual(len(calls), 1)
+
+    def test_roles_bare_group_dispatch(self):
+        async def run():
+            ctx, calls = _make_ctx(self.bot, {})
+            await self._group("RoleStudio", "roles").slash_variant._invoke(ctx)
             return calls
 
         calls = asyncio.run(run())

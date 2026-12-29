@@ -11,6 +11,7 @@ from modules.rolemenu._store import (
     MAX_COOLDOWN_SECONDS,
     MAX_EXCLUSIVE_GROUP,
     MAX_IMPORT_BYTES,
+    MAX_TEMP_DURATION_SECONDS,
     MAX_URL_LENGTH,
     PanelStats,
     RoleEntry,
@@ -19,7 +20,9 @@ from modules.rolemenu._store import (
     get_rolemenu_store,
     import_panel_config,
     is_http_url,
+    parse_entry_duration,
     parse_safe_emoji,
+    parse_schedule_inputs,
     validate_http_url,
 )
 from modules.utility._cards import parse_color
@@ -409,12 +412,41 @@ def build_panel_export_payload(panel: RolePanel) -> tuple[discord.ui.DesignerVie
 def _entry_label(entry: RoleEntry, guild: discord.Guild | None, *, show_count: bool = False) -> str:
     role = guild.get_role(entry.role_id) if guild else None
     base = (entry.label.strip() or (role.name if role else f"Role {entry.role_id}"))[:70]
+    suffix_parts: list[str] = []
     if show_count and role is not None:
-        return f"{base} ({len(role.members)})"[:80]
-    return base[:80]
+        suffix_parts.append(f"({len(role.members)})")
+    if entry.duration_seconds > 0:
+        suffix_parts.append(f"[{timeutil.format_duration(entry.duration_seconds)}]")
+    suffix = (" " + " ".join(suffix_parts)) if suffix_parts else ""
+    max_base = max(1, 80 - len(suffix))
+    return f"{base[:max_base]}{suffix}"[:80]
 
 
-def _panel_meta_footer(panel: RolePanel) -> str:
+def schedule_closed_reason(panel: RolePanel, *, now: int | None = None) -> str | None:
+    """Return a clear user-facing denial reason if the panel is outside its schedule window."""
+    state = panel.schedule_state(now=now)
+    if state == "upcoming" and panel.opens_at is not None:
+        return f"This role panel is not open yet — opens <t:{panel.opens_at}:R> (<t:{panel.opens_at}:f>)."
+    if state == "closed" and panel.closes_at is not None:
+        return f"This role panel closed <t:{panel.closes_at}:R> (<t:{panel.closes_at}:f>)."
+    return None
+
+
+def _schedule_summary_md(panel: RolePanel, *, now: int | None = None) -> str:
+    if panel.opens_at is None and panel.closes_at is None:
+        return "*always open*"
+    bits: list[str] = []
+    state = panel.schedule_state(now=now)
+    if panel.opens_at is not None:
+        label = "Opens" if state == "upcoming" else "Opened"
+        bits.append(f"{label} <t:{panel.opens_at}:R>")
+    if panel.closes_at is not None:
+        label = "Closed" if state == "closed" else "Closes"
+        bits.append(f"{label} <t:{panel.closes_at}:R>")
+    return " · ".join(bits)
+
+
+def _panel_meta_footer(panel: RolePanel, *, now: int | None = None) -> str:
     bits: list[str] = []
     if panel.footer:
         bits.append(panel.footer)
@@ -428,7 +460,254 @@ def _panel_meta_footer(panel: RolePanel) -> str:
         bits.append(f"Group: {panel.exclusive_group}")
     if panel.required_role_id:
         bits.append("Role-gated")
+    if panel.opens_at is not None or panel.closes_at is not None:
+        state = panel.schedule_state(now=now)
+        if state == "upcoming" and panel.opens_at is not None:
+            bits.append(f"Opens <t:{panel.opens_at}:R>")
+        elif state == "closed" and panel.closes_at is not None:
+            bits.append(f"Closed <t:{panel.closes_at}:R>")
+        elif panel.closes_at is not None:
+            bits.append(f"Closes <t:{panel.closes_at}:R>")
     return " · ".join(bits)
+
+
+def _build_closed_panel_items(
+    panel: RolePanel,
+    *,
+    state: str,
+    custom_id: str | None = None,
+    on_click=None,
+    preview: bool = False,
+    now: int | None = None,
+) -> tuple[list[discord.ui.ViewItem], int]:
+    """Render a distinct closed/upcoming CV2 card (analogous to Verify lockdown)."""
+    if state == "upcoming":
+        color = ui.YELLOW
+        title_md = f"### {emoji.get('clock')} {panel.title} — Opens Soon"
+        body_lines = [
+            f"**{emoji.get('lock')} Panel Not Open Yet**",
+            f"Opens <t:{panel.opens_at}:R> (<t:{panel.opens_at}:f>).",
+        ]
+        if panel.closes_at is not None:
+            body_lines.append(f"Closes <t:{panel.closes_at}:R>.")
+        btn_label = "Opens Soon"
+        btn_emoji = emoji.obj("clock")
+        btn_style = discord.ButtonStyle.secondary
+        prefix_tag = "Opens Soon"
+    else:
+        color = ui.RED
+        title_md = f"### {emoji.get('lock')} {panel.title} — Closed"
+        body_lines = [
+            f"**{emoji.get('warn')} Role Panel Closed**",
+            f"This panel closed <t:{panel.closes_at}:R> (<t:{panel.closes_at}:f>).",
+        ]
+        btn_label = "Panel Closed"
+        btn_emoji = emoji.obj("lock")
+        btn_style = discord.ButtonStyle.danger
+        prefix_tag = "Closed"
+
+    if panel.description.strip():
+        body_lines.append(f"-# {panel.description.strip()[:240]}")
+
+    head_text = discord.ui.TextDisplay(f"{title_md}\n" + "\n".join(body_lines))
+    items: list[discord.ui.ViewItem] = []
+    if is_http_url(panel.thumbnail_url):
+        items.append(discord.ui.Section(head_text, accessory=discord.ui.Thumbnail(panel.thumbnail_url)))
+    else:
+        items.append(head_text)
+
+    if is_http_url(panel.banner_url):
+        items.append(discord.ui.MediaGallery(discord.MediaGalleryItem(panel.banner_url)))
+
+    items.append(discord.ui.Separator())
+
+    btn_kwargs: dict = {
+        "label": btn_label,
+        "emoji": btn_emoji,
+        "style": btn_style,
+        "disabled": preview,
+    }
+    if custom_id:
+        btn_kwargs["custom_id"] = custom_id
+    btn = discord.ui.Button(**btn_kwargs)
+    if on_click is not None:
+        btn.callback = on_click
+    items.append(discord.ui.ActionRow(btn))
+
+    footer_prefix = f"LIVE PREVIEW · {prefix_tag}" if preview else prefix_tag
+    items.append(discord.ui.TextDisplay(f"-# {footer_prefix} · {_panel_meta_footer(panel, now=now)}"))
+    return items, color
+
+
+async def _handle_closed_button_click(
+    bot,
+    interaction: discord.Interaction,
+    panel: RolePanel | None,
+    *,
+    now_ts: int | None = None,
+) -> None:
+    if not panel or panel.guild_id != interaction.guild_id:
+        return await interaction.response.send_message(
+            view=ui.err("This role panel is no longer active."),
+            ephemeral=True,
+        )
+    if panel.is_open(now=now_ts):
+        if interaction.message:
+            try:
+                await interaction.message.edit(view=build_live_panel_view(bot, panel))
+            except discord.HTTPException:
+                pass
+        return await interaction.response.send_message(
+            view=ui.ok("This role panel is now open! Go ahead and pick your roles above."),
+            ephemeral=True,
+        )
+
+    state = panel.schedule_state(now=now_ts)
+    reason = schedule_closed_reason(panel, now=now_ts) or "This role panel is currently closed."
+    _safe_record_stats(bot, panel.panel_id, clicks=1, denied=1)
+    await _send_audit_log(
+        interaction.guild,
+        panel,
+        interaction.user,
+        action="deny",
+        reason=reason,
+    )
+    heading = (
+        f"{emoji.get('clock')} Panel Not Open Yet"
+        if state == "upcoming"
+        else f"{emoji.get('lock')} Role Panel Closed"
+    )
+    color = ui.YELLOW if state == "upcoming" else ui.RED
+    await interaction.response.send_message(
+        view=ui.card(heading, reason, color=color),
+        ephemeral=True,
+    )
+
+
+async def sweep_expired_temp_roles(bot, *, now: int | None = None) -> int:
+    """Remove expired temporary roles, write audit logs when configured, and clean up expiry rows."""
+    store = _get_store_if_available(bot)
+    if store is None:
+        return 0
+
+    try:
+        due = store.get_due_temp_roles(now=now)
+    except Exception:
+        return 0
+
+    removed_count = 0
+    for rec in due:
+        try:
+            guild = bot.get_guild(rec.guild_id) if hasattr(bot, "get_guild") else None
+            if guild is None:
+                continue
+
+            role = guild.get_role(rec.role_id)
+            if role is None:
+                continue
+
+            member = guild.get_member(rec.user_id) if hasattr(guild, "get_member") else None
+            if member is None and callable(getattr(guild, "fetch_member", None)):
+                try:
+                    member = await guild.fetch_member(rec.user_id)
+                except Exception:
+                    member = None
+            if member is None:
+                continue
+
+            if not any(r.id == role.id for r in getattr(member, "roles", ())):
+                continue
+
+            bot_member = getattr(guild, "me", None)
+            if bot_member is not None and (
+                getattr(role, "managed", False)
+                or (callable(getattr(role, "is_default", None)) and role.is_default())
+                or role >= bot_member.top_role
+            ):
+                continue
+
+            try:
+                await member.remove_roles(
+                    role,
+                    reason=f"Temporary role expired (panel #{rec.panel_id})",
+                )
+            except Exception:
+                continue
+
+            removed_count += 1
+            _safe_record_stats(bot, rec.panel_id, removals=1)
+            panel = store.get(rec.panel_id)
+            if panel is not None and panel.log_channel_id:
+                await _send_audit_log(
+                    guild,
+                    panel,
+                    member,
+                    action="remove",
+                    roles=[role],
+                    reason="Temporary role expired",
+                )
+        except Exception:
+            pass
+        finally:
+            try:
+                store.clear_temp_role(rec.guild_id, rec.user_id, rec.role_id)
+            except Exception:
+                pass
+
+    return removed_count
+
+
+async def refresh_flipped_scheduled_panels(
+    bot,
+    state_cache: dict[int, str],
+    *,
+    now: int | None = None,
+) -> int:
+    """Best-effort live message refresh when a scheduled panel transitions between open/upcoming/closed."""
+    store = _get_store_if_available(bot)
+    if store is None:
+        return 0
+
+    try:
+        panels = store.list_scheduled_live_panels()
+    except Exception:
+        return 0
+
+    active_ids = {p.panel_id for p in panels}
+    for stale_id in [pid for pid in state_cache if pid not in active_ids]:
+        state_cache.pop(stale_id, None)
+
+    refreshed = 0
+    for panel in panels:
+        cur_state = panel.schedule_state(now=now)
+        prev_state = state_cache.get(panel.panel_id)
+        state_cache[panel.panel_id] = cur_state
+        if prev_state is None or prev_state == cur_state:
+            continue
+        if not panel.channel_id or not panel.message_id:
+            continue
+        try:
+            guild = bot.get_guild(panel.guild_id) if hasattr(bot, "get_guild") else None
+            channel = (
+                guild.get_channel(panel.channel_id)
+                if guild is not None and hasattr(guild, "get_channel")
+                else (bot.get_channel(panel.channel_id) if hasattr(bot, "get_channel") else None)
+            )
+            if channel is None and callable(getattr(bot, "fetch_channel", None)):
+                try:
+                    channel = await bot.fetch_channel(panel.channel_id)
+                except Exception:
+                    channel = None
+            if channel is None or not callable(getattr(channel, "fetch_message", None)):
+                continue
+            msg = await channel.fetch_message(panel.message_id)
+            fresh_view = build_live_panel_view(bot, panel, now=now)
+            await msg.edit(view=fresh_view)
+            refreshed += 1
+        except Exception:
+            pass
+
+    return refreshed
 
 
 def _header_items(panel: RolePanel) -> list[discord.ui.ViewItem]:
@@ -460,6 +739,7 @@ async def apply_role_selection(
     is_dropdown: bool = False,
     page: int = 1,
     now_mono: float | None = None,
+    now_ts: int | None = None,
 ) -> None:
     guild = interaction.guild
     member = interaction.user
@@ -471,6 +751,39 @@ async def apply_role_selection(
     picked_roles_for_log = [
         r for rid in picked_ids if (r := guild.get_role(rid)) is not None
     ]
+
+    # 0. Schedule window check (enforced before gates/cooldowns)
+    sched_state = panel.schedule_state(now=now_ts)
+    if sched_state != "open":
+        reason = schedule_closed_reason(panel, now=now_ts) or "This role panel is currently closed."
+        _safe_record_stats(bot, panel.panel_id, clicks=1, denied=1)
+        await _send_audit_log(
+            guild,
+            panel,
+            member,
+            action="deny",
+            roles=picked_roles_for_log,
+            reason=reason,
+        )
+        if interaction.message and bot is not None:
+            try:
+                closed_view = build_live_panel_view(bot, panel, page=page, now=now_ts)
+                await interaction.message.edit(view=closed_view)
+            except Exception:
+                pass
+        heading = (
+            f"{emoji.get('clock')} Panel Not Open Yet"
+            if sched_state == "upcoming"
+            else f"{emoji.get('lock')} Role Panel Closed"
+        )
+        return await interaction.followup.send(
+            view=ui.card(
+                heading,
+                reason,
+                color=ui.YELLOW if sched_state == "upcoming" else ui.RED,
+            ),
+            ephemeral=True,
+        )
 
     # 1. Gate checks
     if panel.required_role_id and not any(r.id == panel.required_role_id for r in member.roles):
@@ -565,7 +878,9 @@ async def apply_role_selection(
 
     to_add: list[discord.Role] = []
     to_remove: list[discord.Role] = []
+    to_extend: list[tuple[discord.Role, int]] = []
     limit_blocked_roles: list[discord.Role] = []
+    entry_map = {e.role_id: e for e in panel.entries}
 
     if panel.mode == "switch":
         chosen = valid_picked[0]
@@ -582,6 +897,9 @@ async def apply_role_selection(
         held_count = len(panel_roles_held)
         for role in valid_picked:
             if role.id in member_role_ids:
+                ent = entry_map.get(role.id)
+                if ent is not None and ent.duration_seconds > 0:
+                    to_extend.append((role, ent.duration_seconds))
                 continue
             if panel.max_roles > 0 and (held_count + len(to_add)) >= panel.max_roles:
                 limit_blocked_roles.append(role)
@@ -611,6 +929,8 @@ async def apply_role_selection(
     actually_removed_exclusive: list[discord.Role] = []
     added: list[str] = []
     removed: list[str] = []
+    extended: list[str] = []
+    temp_added_notes: list[str] = []
 
     if to_remove:
         try:
@@ -630,20 +950,71 @@ async def apply_role_selection(
         try:
             await member.add_roles(*to_add, reason=f"Role Studio panel #{panel.panel_id}")
             actually_added.extend(to_add)
-            added.extend(r.mention for r in to_add)
         except discord.HTTPException:
             for r in to_add:
                 try:
                     await member.add_roles(r, reason=f"Role Studio panel #{panel.panel_id}")
                     actually_added.append(r)
-                    added.append(r.mention)
                 except discord.HTTPException:
                     failed.append(r.name)
+
+    # 3b. Record/extend/clear temporary role expiries (failure-isolated)
+    store = _get_store_if_available(bot)
+    for r in actually_removed_own:
+        if store is not None:
+            try:
+                store.clear_temp_role(guild.id, member.id, r.id)
+            except Exception:
+                pass
+
+    for r in actually_added:
+        ent = entry_map.get(r.id)
+        dur = ent.duration_seconds if ent is not None else 0
+        if dur > 0:
+            rec = None
+            if store is not None:
+                try:
+                    rec = store.record_temp_role(
+                        guild.id,
+                        member.id,
+                        r.id,
+                        panel.panel_id,
+                        dur,
+                        now=now_ts,
+                    )
+                except Exception:
+                    rec = None
+            exp_ts = rec.expires_at if rec is not None else ((int(time.time()) if now_ts is None else int(now_ts)) + dur)
+            added.append(f"{r.mention} (expires <t:{exp_ts}:R>)")
+            temp_added_notes.append(f"{r.name}: {timeutil.format_duration(dur)}")
+        else:
+            if store is not None:
+                try:
+                    store.clear_temp_role(guild.id, member.id, r.id)
+                except Exception:
+                    pass
+            added.append(r.mention)
+
+    for r, dur in to_extend:
+        rec = None
+        if store is not None:
+            try:
+                rec = store.record_temp_role(
+                    guild.id,
+                    member.id,
+                    r.id,
+                    panel.panel_id,
+                    dur,
+                    now=now_ts,
+                )
+            except Exception:
+                rec = None
+        exp_ts = rec.expires_at if rec is not None else ((int(time.time()) if now_ts is None else int(now_ts)) + dur)
+        extended.append(f"{r.mention} (expires <t:{exp_ts}:R>)")
 
     # 4. Exclusive group across panels: when a member gains a role, remove held roles from peer panels in same group
     peer_removed_map: dict[int, tuple[RolePanel, list[discord.Role]]] = {}
     if actually_added and panel.exclusive_group.strip():
-        store = _get_store_if_available(bot)
         if store is not None:
             try:
                 peers = store.list_group_peers(
@@ -695,13 +1066,17 @@ async def apply_role_selection(
                                 failed.append(r.name)
 
                     for r in actually_removed_exclusive:
+                        try:
+                            store.clear_temp_role(guild.id, member.id, r.id)
+                        except Exception:
+                            pass
                         for owner_peer in peer_role_owners.get(r.id, ()):
                             if owner_peer.panel_id not in peer_removed_map:
                                 peer_removed_map[owner_peer.panel_id] = (owner_peer, [])
                             peer_removed_map[owner_peer.panel_id][1].append(r)
 
     # 5. Mark cooldown after role changes
-    if panel.cooldown_seconds > 0 and (actually_added or actually_removed_own or actually_removed_exclusive):
+    if panel.cooldown_seconds > 0 and (actually_added or actually_removed_own or actually_removed_exclusive or extended):
         get_rolemenu_cooldowns(bot).mark(guild.id, panel.panel_id, member.id, now=now_mono)
 
     # 6. Record analytics (failure-isolated)
@@ -741,7 +1116,19 @@ async def apply_role_selection(
                     reason=excl_reason,
                 )
     if actually_added:
-        await _send_audit_log(guild, panel, member, action="grant", roles=actually_added)
+        grant_reason = (
+            "Temporary (" + ", ".join(temp_added_notes) + ")"
+            if temp_added_notes
+            else ""
+        )
+        await _send_audit_log(
+            guild,
+            panel,
+            member,
+            action="grant",
+            roles=actually_added,
+            reason=grant_reason,
+        )
     if limit_blocked_roles:
         await _send_audit_log(
             guild,
@@ -764,6 +1151,8 @@ async def apply_role_selection(
     lines: list[str] = []
     if added:
         lines.append(f"**{emoji.get('on')} Added** {', '.join(added)}")
+    if extended:
+        lines.append(f"**{emoji.get('clock')} Extended** {', '.join(extended)}")
     if removed:
         lines.append(f"**{emoji.get('off')} Removed** {', '.join(removed)}")
     if limit_blocked:
@@ -779,7 +1168,7 @@ async def apply_role_selection(
         else:
             lines.append("No roles changed.")
 
-    color = ui.GREEN if (added or removed) and not limit_blocked else (ui.YELLOW if limit_blocked else ui.ACCENT)
+    color = ui.GREEN if (added or removed or extended) and not limit_blocked else (ui.YELLOW if limit_blocked else ui.ACCENT)
     await interaction.followup.send(
         view=ui.notice("\n".join(lines), color=color),
         ephemeral=True,
@@ -796,10 +1185,11 @@ class SectionRolePanelView(ui.PersistentView):
         panel_id = self.state.get("panel_id")
         guild_id = self.state.get("guild_id")
         page = max(1, int(self.state.get("page", 1)))
+        now_ts = self.state.get("now")
         panel = get_rolemenu_store(self.bot).get(panel_id)
         guild = self.bot.get_guild(guild_id or (panel.guild_id if panel else 0))
 
-        # Boot fallback registration (registers all 8 section slots + pagination)
+        # Boot fallback registration (registers all 8 section slots + pagination + closed button)
         if panel is None:
             rows: list[discord.ui.ViewItem] = [discord.ui.TextDisplay("### Roles")]
             for slot in range(_SEC_PER_PAGE):
@@ -814,8 +1204,22 @@ class SectionRolePanelView(ui.PersistentView):
             p_btn.callback = self._on_prev
             n_btn = discord.ui.Button(label="Next", style=discord.ButtonStyle.secondary, custom_id="aiko:rp:sec:next")
             n_btn.callback = self._on_next
-            rows.append(discord.ui.ActionRow(p_btn, n_btn))
+            c_btn = discord.ui.Button(label="Closed", style=discord.ButtonStyle.danger, custom_id="aiko:rp:sec:closed")
+            c_btn.callback = self._on_closed
+            rows.append(discord.ui.ActionRow(p_btn, n_btn, c_btn))
             self.add_item(discord.ui.Container(*rows, color=ui.ACCENT))
+            return
+
+        sched_state = panel.schedule_state(now=now_ts)
+        if sched_state != "open":
+            closed_items, closed_color = _build_closed_panel_items(
+                panel,
+                state=sched_state,
+                custom_id="aiko:rp:sec:closed",
+                on_click=self._on_closed,
+                now=now_ts,
+            )
+            self.add_item(discord.ui.Container(*closed_items, color=closed_color))
             return
 
         entries = panel.entries[:25]
@@ -843,9 +1247,14 @@ class SectionRolePanelView(ui.PersistentView):
                 em = parse_safe_emoji(entry.emoji)
                 em_prefix = f"{em} " if em else ""
                 cnt = f" · `{len(role.members)}` members" if (panel.show_counts and role is not None) else ""
+                dur_tag = (
+                    f" · {emoji.get('clock')} `{timeutil.format_duration(entry.duration_seconds)}`"
+                    if entry.duration_seconds > 0
+                    else ""
+                )
                 desc_line = f"\n-# {entry.description}" if entry.description else ""
                 role_mention = role.mention if role else f"**{name}**"
-                title_line = f"{em_prefix}**{name}** ({role_mention}){cnt}" if entry.label.strip() and role else f"{em_prefix}{role_mention}{cnt}"
+                title_line = f"{em_prefix}**{name}** ({role_mention}){cnt}{dur_tag}" if entry.label.strip() and role else f"{em_prefix}{role_mention}{cnt}{dur_tag}"
 
                 btn = discord.ui.Button(
                     label=action_word,
@@ -886,7 +1295,7 @@ class SectionRolePanelView(ui.PersistentView):
             n_btn.callback = self._on_next
             items.append(discord.ui.ActionRow(p_btn, ind, n_btn))
 
-        items.append(discord.ui.TextDisplay(f"-# {_panel_meta_footer(panel)}"))
+        items.append(discord.ui.TextDisplay(f"-# {_panel_meta_footer(panel, now=now_ts)}"))
         self.add_item(discord.ui.Container(*items, color=panel.color))
 
     def _resolve_panel(self, interaction: discord.Interaction) -> RolePanel | None:
@@ -897,6 +1306,9 @@ class SectionRolePanelView(ui.PersistentView):
         if interaction.message:
             return store.get_by_message(interaction.message.id)
         return None
+
+    async def _on_closed(self, interaction: discord.Interaction) -> None:
+        await _handle_closed_button_click(self.bot, interaction, self._resolve_panel(interaction))
 
     def _recover_page(self, interaction: discord.Interaction) -> int:
         if "page" in self.state:
@@ -954,10 +1366,11 @@ class ButtonRolePanelView(ui.PersistentView):
     def build(self) -> None:
         panel_id = self.state.get("panel_id")
         guild_id = self.state.get("guild_id")
+        now_ts = self.state.get("now")
         panel = get_rolemenu_store(self.bot).get(panel_id)
         guild = self.bot.get_guild(guild_id or (panel.guild_id if panel else 0))
 
-        # Boot fallback registration (all 25 button slots: 1 Container + 5 ActionRows + 25 Buttons = 31 <= 40)
+        # Boot fallback registration (all 25 button slots + closed button: 33 <= 40)
         if panel is None:
             rows: list[discord.ui.ViewItem] = []
             for r in range(5):
@@ -968,7 +1381,22 @@ class ButtonRolePanelView(ui.PersistentView):
                     b.callback = self._make_btn(idx)
                     btns.append(b)
                 rows.append(discord.ui.ActionRow(*btns))
+            c_btn = discord.ui.Button(label="Closed", style=discord.ButtonStyle.danger, custom_id="aiko:rp:btn:closed")
+            c_btn.callback = self._on_closed
+            rows.append(discord.ui.ActionRow(c_btn))
             self.add_item(discord.ui.Container(*rows, color=ui.ACCENT))
+            return
+
+        sched_state = panel.schedule_state(now=now_ts)
+        if sched_state != "open":
+            closed_items, closed_color = _build_closed_panel_items(
+                panel,
+                state=sched_state,
+                custom_id="aiko:rp:btn:closed",
+                on_click=self._on_closed,
+                now=now_ts,
+            )
+            self.add_item(discord.ui.Container(*closed_items, color=closed_color))
             return
 
         items: list[discord.ui.ViewItem] = _header_items(panel)
@@ -993,7 +1421,7 @@ class ButtonRolePanelView(ui.PersistentView):
                     btns.append(b)
                 items.append(discord.ui.ActionRow(*btns))
 
-        items.append(discord.ui.TextDisplay(f"-# {_panel_meta_footer(panel)}"))
+        items.append(discord.ui.TextDisplay(f"-# {_panel_meta_footer(panel, now=now_ts)}"))
         self.add_item(discord.ui.Container(*items, color=panel.color))
 
     def _resolve_panel(self, interaction: discord.Interaction) -> RolePanel | None:
@@ -1004,6 +1432,9 @@ class ButtonRolePanelView(ui.PersistentView):
         if interaction.message:
             return store.get_by_message(interaction.message.id)
         return None
+
+    async def _on_closed(self, interaction: discord.Interaction) -> None:
+        await _handle_closed_button_click(self.bot, interaction, self._resolve_panel(interaction))
 
     def _make_btn(self, idx: int):
         async def _cb(interaction: discord.Interaction) -> None:
@@ -1023,6 +1454,7 @@ class DropdownRolePanelView(ui.PersistentView):
     def build(self) -> None:
         panel_id = self.state.get("panel_id")
         guild_id = self.state.get("guild_id")
+        now_ts = self.state.get("now")
         panel = get_rolemenu_store(self.bot).get(panel_id)
         guild = self.bot.get_guild(guild_id or (panel.guild_id if panel else 0))
 
@@ -1033,7 +1465,27 @@ class DropdownRolePanelView(ui.PersistentView):
                 custom_id="aiko:rp:dd",
             )
             sel.callback = self._on_pick
-            self.add_item(discord.ui.Container(discord.ui.ActionRow(sel), color=ui.ACCENT))
+            c_btn = discord.ui.Button(label="Closed", style=discord.ButtonStyle.danger, custom_id="aiko:rp:dd:closed")
+            c_btn.callback = self._on_closed
+            self.add_item(
+                discord.ui.Container(
+                    discord.ui.ActionRow(sel),
+                    discord.ui.ActionRow(c_btn),
+                    color=ui.ACCENT,
+                )
+            )
+            return
+
+        sched_state = panel.schedule_state(now=now_ts)
+        if sched_state != "open":
+            closed_items, closed_color = _build_closed_panel_items(
+                panel,
+                state=sched_state,
+                custom_id="aiko:rp:dd:closed",
+                on_click=self._on_closed,
+                now=now_ts,
+            )
+            self.add_item(discord.ui.Container(*closed_items, color=closed_color))
             return
 
         options: list[discord.SelectOption] = []
@@ -1042,7 +1494,14 @@ class DropdownRolePanelView(ui.PersistentView):
             if guild and (not role or role.managed or role.is_default()):
                 continue
             lbl = _entry_label(entry, guild, show_count=panel.show_counts)
-            desc = entry.description or (f"@{role.name}" if role else None)
+            if entry.description:
+                desc = entry.description
+            elif entry.duration_seconds > 0:
+                desc = f"Temporary · {timeutil.format_duration(entry.duration_seconds)}"
+            elif role:
+                desc = f"@{role.name}"
+            else:
+                desc = None
             options.append(
                 discord.SelectOption(
                     label=lbl[:100],
@@ -1076,13 +1535,23 @@ class DropdownRolePanelView(ui.PersistentView):
         items: list[discord.ui.ViewItem] = _header_items(panel)
         items.append(discord.ui.Separator())
         items.append(discord.ui.ActionRow(sel))
-        items.append(discord.ui.TextDisplay(f"-# {_panel_meta_footer(panel)}"))
+        items.append(discord.ui.TextDisplay(f"-# {_panel_meta_footer(panel, now=now_ts)}"))
         self.add_item(discord.ui.Container(*items, color=panel.color))
 
-    async def _on_pick(self, interaction: discord.Interaction) -> None:
+    def _resolve_panel(self, interaction: discord.Interaction) -> RolePanel | None:
         store = get_rolemenu_store(self.bot)
         pid = self.state.get("panel_id")
-        panel = store.get(pid) if pid else (store.get_by_message(interaction.message.id) if interaction.message else None)
+        if pid:
+            return store.get(pid)
+        if interaction.message:
+            return store.get_by_message(interaction.message.id)
+        return None
+
+    async def _on_closed(self, interaction: discord.Interaction) -> None:
+        await _handle_closed_button_click(self.bot, interaction, self._resolve_panel(interaction))
+
+    async def _on_pick(self, interaction: discord.Interaction) -> None:
+        panel = self._resolve_panel(interaction)
         if not panel or panel.guild_id != interaction.guild_id:
             return await interaction.response.send_message(view=ui.err("This role panel is no longer active."), ephemeral=True)
         raw_vals = interaction.data.get("values", []) if interaction.data else []
@@ -1090,12 +1559,21 @@ class DropdownRolePanelView(ui.PersistentView):
         await apply_role_selection(self.bot, interaction, panel, picked, is_dropdown=True)
 
 
-def build_live_panel_view(bot, panel: RolePanel, *, page: int = 1) -> ui.PersistentView:
+def build_live_panel_view(
+    bot,
+    panel: RolePanel,
+    *,
+    page: int = 1,
+    now: int | None = None,
+) -> ui.PersistentView:
+    extra: dict = {}
+    if now is not None:
+        extra["now"] = int(now)
     if panel.layout == "buttons":
-        return ButtonRolePanelView(bot, panel_id=panel.panel_id, guild_id=panel.guild_id)
+        return ButtonRolePanelView(bot, panel_id=panel.panel_id, guild_id=panel.guild_id, **extra)
     if panel.layout == "dropdown":
-        return DropdownRolePanelView(bot, panel_id=panel.panel_id, guild_id=panel.guild_id)
-    return SectionRolePanelView(bot, panel_id=panel.panel_id, guild_id=panel.guild_id, page=page)
+        return DropdownRolePanelView(bot, panel_id=panel.panel_id, guild_id=panel.guild_id, **extra)
+    return SectionRolePanelView(bot, panel_id=panel.panel_id, guild_id=panel.guild_id, page=page, **extra)
 
 
 # ── Studio Modals ────────────────────────────────────────────────────────────
@@ -1237,10 +1715,10 @@ class StyleRoleModal(discord.ui.DesignerModal):
                 discord.RadioGroupOption(label="Red (Danger)", value="danger", default=e.style == "danger"),
             ]
         )
-        self.pos_in = discord.ui.InputText(
-            placeholder=f"Order position 1–{len(studio.panel.entries)} (optional)",
-            value=str(entry_idx + 1),
-            max_length=3,
+        self.duration_in = discord.ui.InputText(
+            placeholder="e.g. 7d, 12h, 30m (blank or 0 = permanent)",
+            value=timeutil.format_duration(e.duration_seconds) if e.duration_seconds > 0 else "",
+            max_length=32,
             required=False,
         )
 
@@ -1249,7 +1727,11 @@ class StyleRoleModal(discord.ui.DesignerModal):
             discord.ui.Label("Emoji", self.emoji_in),
             discord.ui.Label("Description", self.desc_in),
             discord.ui.Label("Button Color", self.style_in),
-            discord.ui.Label("Order Position", self.pos_in),
+            discord.ui.Label(
+                "Temp Duration (0 = permanent)",
+                self.duration_in,
+                description="Auto-removes role after e.g. 30m, 12h, 7d (max 365d)",
+            ),
             title=f"Style @{role_name}"[:45],
         )
 
@@ -1265,20 +1747,128 @@ class StyleRoleModal(discord.ui.DesignerModal):
                 ephemeral=True,
             )
 
+        try:
+            dur_seconds = parse_entry_duration(self.duration_in.value)
+        except ValueError as err:
+            return await interaction.response.send_message(
+                view=ui.err(f"Invalid duration: {err}"),
+                ephemeral=True,
+            )
+
         e = entries[self.entry_idx]
         e.label = (self.label_in.value or "").strip()[:70]
         e.emoji = raw_em
         e.description = (self.desc_in.value or "").strip()[:100]
         e.style = self.style_in.value or "secondary"
+        e.duration_seconds = dur_seconds
 
-        raw_pos = (self.pos_in.value or "").strip()
-        if raw_pos.isdigit():
-            new_idx = max(0, min(len(entries) - 1, int(raw_pos) - 1))
-            if new_idx != self.entry_idx:
-                moved = entries.pop(self.entry_idx)
-                entries.insert(new_idx, moved)
+        dur_note = f" (temp `{timeutil.format_duration(dur_seconds)}`)" if dur_seconds > 0 else ""
+        await self.studio.refresh(interaction, status=f"Styled `{e.label or e.role_id}`{dur_note}.")
 
-        await self.studio.refresh(interaction, status=f"Styled `{e.label or e.role_id}`.")
+
+class ReorderRoleModal(discord.ui.DesignerModal):
+    def __init__(self, studio: "RoleStudioView"):
+        self.studio = studio
+        count = len(studio.panel.entries)
+        self.from_in = discord.ui.InputText(
+            placeholder=f"Current slot number (1–{count})",
+            max_length=3,
+        )
+        self.to_in = discord.ui.InputText(
+            placeholder=f"New slot number (1–{count})",
+            max_length=3,
+        )
+        super().__init__(
+            discord.ui.Label("Move Role From Position", self.from_in),
+            discord.ui.Label("Move To Position", self.to_in),
+            title="Reorder Panel Roles",
+        )
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        entries = self.studio.panel.entries
+        count = len(entries)
+        raw_from = (self.from_in.value or "").strip()
+        raw_to = (self.to_in.value or "").strip()
+        if not raw_from.isdigit() or not raw_to.isdigit():
+            return await interaction.response.send_message(
+                view=ui.err(f"Enter whole numbers between `1` and `{count}`."),
+                ephemeral=True,
+            )
+        src = int(raw_from) - 1
+        dst = int(raw_to) - 1
+        if not (0 <= src < count and 0 <= dst < count):
+            return await interaction.response.send_message(
+                view=ui.err(f"Positions must be between `1` and `{count}`."),
+                ephemeral=True,
+            )
+        moved = entries.pop(src)
+        entries.insert(dst, moved)
+        await self.studio.refresh(
+            interaction,
+            status=f"Moved `{moved.label or moved.role_id}` from #{src + 1} to #{dst + 1}.",
+        )
+
+
+class ScheduleModal(discord.ui.DesignerModal):
+    def __init__(self, studio: "RoleStudioView"):
+        self.studio = studio
+        p = studio.panel
+        self.opens_in = discord.ui.InputText(
+            placeholder="e.g. 2h, 'in 2h for 3d', or 'clear' (blank = keep)",
+            max_length=64,
+            required=False,
+        )
+        self.closes_in = discord.ui.InputText(
+            placeholder="e.g. 3d, 'for 3d', or 'clear' (blank = keep)",
+            max_length=64,
+            required=False,
+        )
+        self.clear_chk = discord.ui.Checkbox(default=False)
+        super().__init__(
+            discord.ui.Label(
+                "Opens In (or 'in 2h for 3d' shorthand)",
+                self.opens_in,
+                description=f"Current: {'set' if p.opens_at else 'immediate'}",
+            ),
+            discord.ui.Label(
+                "Closes In (from now, or 'for 3d' after open)",
+                self.closes_in,
+                description=f"Current: {'set' if p.closes_at else 'never closes'}",
+            ),
+            discord.ui.Label(
+                "Clear Schedule",
+                self.clear_chk,
+                description="Check to remove both open and close times (always open)",
+            ),
+            title="Panel Schedule Window",
+        )
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        p = self.studio.panel
+        if self.clear_chk.value:
+            p.opens_at = None
+            p.closes_at = None
+            return await self.studio.refresh(interaction, status="Cleared panel schedule (always open).")
+
+        try:
+            opens_at, closes_at = parse_schedule_inputs(
+                self.opens_in.value or "",
+                self.closes_in.value or "",
+                existing_opens_at=p.opens_at,
+                existing_closes_at=p.closes_at,
+            )
+        except ValueError as err:
+            return await interaction.response.send_message(
+                view=ui.err(f"Invalid schedule: {err}"),
+                ephemeral=True,
+            )
+
+        p.opens_at = opens_at
+        p.closes_at = closes_at
+        await self.studio.refresh(
+            interaction,
+            status=f"Updated schedule: {_schedule_summary_md(p)}.",
+        )
 
 
 class MaxRolesModal(discord.ui.DesignerModal):
@@ -1434,8 +2024,23 @@ class ImportPanelModal(discord.ui.DesignerModal):
 # ── Live-Preview Two-Container CV2 Role Studio ───────────────────────────────
 
 
-def _build_preview_container(panel: RolePanel, guild: discord.Guild | None) -> discord.ui.Container:
+def _build_preview_container(
+    panel: RolePanel,
+    guild: discord.Guild | None,
+    *,
+    now: int | None = None,
+) -> discord.ui.Container:
     """Faithful live CV2 preview capped strictly <= 17 nodes so Studio stays well below 40."""
+    sched_state = panel.schedule_state(now=now)
+    if sched_state != "open":
+        closed_items, closed_color = _build_closed_panel_items(
+            panel,
+            state=sched_state,
+            preview=True,
+            now=now,
+        )
+        return discord.ui.Container(*closed_items, color=closed_color)
+
     items: list[discord.ui.ViewItem] = _header_items(panel)
     items.append(discord.ui.Separator())
 
@@ -1450,10 +2055,15 @@ def _build_preview_container(panel: RolePanel, guild: discord.Guild | None) -> d
             em = parse_safe_emoji(entry.emoji)
             em_p = f"{em} " if em else ""
             cnt = f" · `{len(role.members)}`" if (panel.show_counts and role) else ""
+            dur_tag = (
+                f" · {emoji.get('clock')} `{timeutil.format_duration(entry.duration_seconds)}`"
+                if entry.duration_seconds > 0
+                else ""
+            )
             desc = f"\n-# {entry.description}" if entry.description else ""
             items.append(
                 discord.ui.Section(
-                    discord.ui.TextDisplay(f"{em_p}**{name}**{cnt}{desc}"),
+                    discord.ui.TextDisplay(f"{em_p}**{name}**{cnt}{dur_tag}{desc}"),
                     accessory=discord.ui.Button(
                         label=action_word,
                         emoji=em,
@@ -1488,7 +2098,11 @@ def _build_preview_container(panel: RolePanel, guild: discord.Guild | None) -> d
             discord.SelectOption(
                 label=_entry_label(e, guild, show_count=panel.show_counts)[:100],
                 value=str(e.role_id),
-                description=e.description[:100] if e.description else None,
+                description=(
+                    e.description
+                    or (f"Temporary · {timeutil.format_duration(e.duration_seconds)}" if e.duration_seconds > 0 else "")
+                )[:100]
+                or None,
                 emoji=parse_safe_emoji(e.emoji),
             )
             for e in entries[:25]
@@ -1503,7 +2117,7 @@ def _build_preview_container(panel: RolePanel, guild: discord.Guild | None) -> d
             )
         )
 
-    items.append(discord.ui.TextDisplay(f"-# LIVE PREVIEW · {_panel_meta_footer(panel)}"))
+    items.append(discord.ui.TextDisplay(f"-# LIVE PREVIEW · {_panel_meta_footer(panel, now=now)}"))
     return discord.ui.Container(*items, color=panel.color)
 
 
@@ -1585,7 +2199,8 @@ class RoleStudioView(discord.ui.DesignerView):
             log_txt = f"<#{self.panel.log_channel_id}>" if self.panel.log_channel_id else "*off*"
             header_lines.append(
                 f"**Req** {req_txt} · **Blk** {blk_txt} · **Max** {max_txt} · "
-                f"**CD** {cd_txt} · **Group** {grp_txt} · **Log** {log_txt}"
+                f"**CD** {cd_txt} · **Group** {grp_txt} · **Log** {log_txt}\n"
+                f"**Schedule** {_schedule_summary_md(self.panel)}"
             )
         if self.status:
             header_lines.append(f"*{self.status}*")
@@ -1667,15 +2282,18 @@ class RoleStudioView(discord.ui.DesignerView):
 
         elif self.tab == "style":
             if not self.panel.entries:
-                deck.append(discord.ui.TextDisplay("*Add roles on the **Build** tab first to customize labels, emojis, descriptions, and button colors.*"))
+                deck.append(discord.ui.TextDisplay("*Add roles on the **Build** tab first to customize labels, emojis, descriptions, durations, and button colors.*"))
             else:
                 entry_sel = discord.ui.Select(
-                    placeholder="Pick a role to customize label, emoji, color & order...",
+                    placeholder="Pick a role to customize label, emoji, color & temp duration...",
                     options=[
                         discord.SelectOption(
                             label=f"#{i + 1} {_entry_label(e, guild)}"[:100],
                             value=str(i),
-                            description=(f"{e.style} · {e.description}" if e.description else f"Button style: {e.style}")[:100],
+                            description=(
+                                (f"Temp {timeutil.format_duration(e.duration_seconds)} · " if e.duration_seconds > 0 else "")
+                                + (f"{e.style} · {e.description}" if e.description else f"Button style: {e.style}")
+                            )[:100],
                             emoji=parse_safe_emoji(e.emoji),
                         )
                         for i, e in enumerate(self.panel.entries[:25])
@@ -1690,6 +2308,15 @@ class RoleStudioView(discord.ui.DesignerView):
                 )
                 ch_sel.callback = self._on_channel
                 deck.append(discord.ui.ActionRow(ch_sel))
+
+                if len(self.panel.entries) > 1:
+                    reorder_btn = discord.ui.Button(
+                        label="Reorder Roles",
+                        emoji=emoji.obj("settings"),
+                        style=discord.ButtonStyle.secondary,
+                    )
+                    reorder_btn.callback = self._on_reorder
+                    deck.append(discord.ui.ActionRow(reorder_btn))
 
         elif self.tab == "gates":
             req_sel = discord.ui.RoleSelect(placeholder="Set Required Role (must have to use)...")
@@ -1711,6 +2338,13 @@ class RoleStudioView(discord.ui.DesignerView):
             )
             max_btn.callback = self._on_max_limit
 
+            sched_btn = discord.ui.Button(
+                label="Schedule",
+                emoji=emoji.obj("clock"),
+                style=discord.ButtonStyle.secondary,
+            )
+            sched_btn.callback = self._on_schedule
+
             clr_log_btn = discord.ui.Button(
                 label="Clear Log",
                 emoji=emoji.obj("logs"),
@@ -1731,7 +2365,7 @@ class RoleStudioView(discord.ui.DesignerView):
                     discord.ui.ActionRow(req_sel),
                     discord.ui.ActionRow(blk_sel),
                     discord.ui.ActionRow(log_sel),
-                    discord.ui.ActionRow(max_btn, clr_log_btn, clr_btn),
+                    discord.ui.ActionRow(max_btn, sched_btn, clr_log_btn, clr_btn),
                 ]
             )
 
@@ -1943,13 +2577,23 @@ class RoleStudioView(discord.ui.DesignerView):
     async def _on_max_limit(self, interaction: discord.Interaction) -> None:
         await interaction.response.send_modal(MaxRolesModal(self))
 
+    async def _on_reorder(self, interaction: discord.Interaction) -> None:
+        if len(self.panel.entries) < 2:
+            return await interaction.response.send_message(view=ui.warn("Need at least 2 roles to reorder."), ephemeral=True)
+        await interaction.response.send_modal(ReorderRoleModal(self))
+
+    async def _on_schedule(self, interaction: discord.Interaction) -> None:
+        await interaction.response.send_modal(ScheduleModal(self))
+
     async def _on_clear_gates(self, interaction: discord.Interaction) -> None:
         self.panel.required_role_id = None
         self.panel.blocked_role_id = None
         self.panel.max_roles = 0
         self.panel.cooldown_seconds = 0
         self.panel.exclusive_group = ""
-        await self.refresh(interaction, status="Cleared all role gates, limits, cooldown & group.")
+        self.panel.opens_at = None
+        self.panel.closes_at = None
+        await self.refresh(interaction, status="Cleared all role gates, limits, cooldown, group & schedule.")
 
     async def _on_stats(self, interaction: discord.Interaction) -> None:
         if not self.panel.panel_id:
@@ -2052,6 +2696,7 @@ class RoleStudioView(discord.ui.DesignerView):
                     live_view = build_live_panel_view(self.bot, updated)
                     await msg.edit(view=live_view)
                     live_view.track(msg)
+                    self._record_schedule_state(updated)
                     self.panel = updated
                     await self.refresh(interaction, status=f"Updated live Panel #{updated.panel_id} in place!")
                     jump = discord.ui.Button(label="Jump to Panel", style=discord.ButtonStyle.link, url=msg.jump_url)
@@ -2083,6 +2728,7 @@ class RoleStudioView(discord.ui.DesignerView):
         store.bind_message(saved.panel_id, target_ch.id, msg.id)
         saved.message_id = msg.id
         live_view.track(msg)
+        self._record_schedule_state(saved)
         self.panel = saved
 
         await self.refresh(interaction, status=f"Published Panel #{saved.panel_id} to {target_ch.mention}!")
@@ -2096,6 +2742,14 @@ class RoleStudioView(discord.ui.DesignerView):
             ),
             ephemeral=True,
         )
+
+    def _record_schedule_state(self, panel: RolePanel) -> None:
+        cog = self.bot.get_cog("RoleStudio") if hasattr(self.bot, "get_cog") else None
+        if cog is not None and hasattr(cog, "_schedule_states"):
+            if panel.opens_at is not None or panel.closes_at is not None:
+                cog._schedule_states[panel.panel_id] = panel.schedule_state()
+            else:
+                cog._schedule_states.pop(panel.panel_id, None)
 
     async def _on_repost(self, interaction: discord.Interaction) -> None:
         self.panel.message_id = None

@@ -1,5 +1,7 @@
+import asyncio
+
 import discord
-from discord.ext import bridge, commands
+from discord.ext import bridge, commands, tasks
 
 from core import emoji, time as timeutil, ui
 from modules.rolemenu._store import MAX_IMPORT_BYTES, get_rolemenu_store, import_panel_config
@@ -8,8 +10,11 @@ from modules.rolemenu._views import (
     MODE_META,
     ImportPanelModal,
     RoleStudioView,
+    _schedule_summary_md,
     build_panel_export_payload,
     build_panel_stats_view,
+    refresh_flipped_scheduled_panels,
+    sweep_expired_temp_roles,
 )
 
 
@@ -19,6 +24,46 @@ class RoleStudio(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         get_rolemenu_store(bot)
+        self._schedule_states: dict[int, str] = {}
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            pass
+        else:
+            self._sweep_loop.start()
+
+    def cog_unload(self):
+        self._sweep_loop.cancel()
+
+    @commands.Cog.listener()
+    async def on_ready(self):
+        if not self._sweep_loop.is_running():
+            self._sweep_loop.start()
+
+    @commands.Cog.listener()
+    async def on_member_update(self, before: discord.Member, after: discord.Member):
+        before_ids = {r.id for r in before.roles}
+        after_ids = {r.id for r in after.roles}
+        removed_ids = before_ids - after_ids
+        if not removed_ids or not after.guild:
+            return
+        try:
+            store = get_rolemenu_store(self.bot)
+            for rid in removed_ids:
+                store.clear_temp_role(after.guild.id, after.id, rid)
+        except Exception:
+            pass
+
+    @tasks.loop(seconds=60)
+    async def _sweep_loop(self):
+        if not self.bot.is_ready():
+            return
+        await self.sweep_once()
+
+    async def sweep_once(self, *, now: int | None = None) -> tuple[int, int]:
+        removed = await sweep_expired_temp_roles(self.bot, now=now)
+        refreshed = await refresh_flipped_scheduled_panels(self.bot, self._schedule_states, now=now)
+        return removed, refreshed
 
     async def _roles_main(
         self,
@@ -138,6 +183,8 @@ class RoleStudio(commands.Cog):
                 meta_bits.append(f"Group `{p.exclusive_group}`")
             if p.log_channel_id:
                 meta_bits.append(f"Log <#{p.log_channel_id}>")
+            if p.opens_at is not None or p.closes_at is not None:
+                meta_bits.append(_schedule_summary_md(p))
             meta = " · ".join(meta_bits)
             stats_line = (
                 f"-# `{p.clicks:,}` clicks · `+{p.grants:,}` grants · "

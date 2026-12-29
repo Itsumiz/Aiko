@@ -10,24 +10,33 @@ import discord
 from core.bot import Aiko
 from modules.rolemenu._store import (
     EXPORT_SCHEMA_VERSION,
+    MAX_TEMP_DURATION_SECONDS,
     RoleEntry,
     RoleMenuStore,
     RolePanel,
     export_panel_config,
     export_panel_json,
     import_panel_config,
+    parse_entry_duration,
+    parse_schedule_inputs,
+    parse_schedule_spec,
     validate_panel_import,
 )
 from modules.rolemenu._views import (
     RolePanelCooldowns,
     RoleStudioView,
+    ScheduleModal,
+    StyleRoleModal,
     apply_role_selection,
     build_audit_log_view,
     build_live_panel_view,
     build_panel_export_payload,
     build_panel_stats_view,
     parse_safe_emoji,
+    refresh_flipped_scheduled_panels,
+    sweep_expired_temp_roles,
 )
+from modules.rolemenu.rolemenu import RoleStudio
 
 
 def _count_nodes(nodes: list[dict]) -> int:
@@ -781,6 +790,595 @@ class RoleMenuTests(unittest.TestCase):
             self.assertEqual({r.id for r in member.roles}, {2, 5, 6})
 
         asyncio.run(_run())
+
+    def test_duration_and_schedule_parsers_valid_and_invalid(self):
+        # Valid temp durations
+        self.assertEqual(parse_entry_duration("7d"), 7 * 86400)
+        self.assertEqual(parse_entry_duration("12h"), 12 * 3600)
+        self.assertEqual(parse_entry_duration("30m"), 30 * 60)
+        self.assertEqual(parse_entry_duration("1d 2h 30m"), 86400 + 7200 + 1800)
+        self.assertEqual(parse_entry_duration("1w"), 7 * 86400)
+        self.assertEqual(parse_entry_duration(""), 0)
+        self.assertEqual(parse_entry_duration("0"), 0)
+        self.assertEqual(parse_entry_duration("0s"), 0)
+        self.assertEqual(parse_entry_duration("permanent"), 0)
+        self.assertEqual(parse_entry_duration("none"), 0)
+        self.assertEqual(parse_entry_duration("off"), 0)
+        self.assertEqual(parse_entry_duration(None), 0)
+        self.assertEqual(parse_entry_duration(3600), 3600)
+
+        # Invalid temp durations
+        for bad in ("abc", "-5m", "5x", "10", "400d", -1, MAX_TEMP_DURATION_SECONDS + 1, True):
+            with self.assertRaises(ValueError, msg=f"Expected ValueError for {bad!r}"):
+                parse_entry_duration(bad)
+
+        # Schedule spec & inputs
+        base = 1_700_000_000
+        self.assertEqual(parse_schedule_spec("in 2h for 3d", now=base), (base + 7200, base + 7200 + 3 * 86400))
+        self.assertEqual(parse_schedule_spec("for 12h", now=base), (None, base + 12 * 3600))
+        self.assertEqual(parse_schedule_spec("in 30m", now=base), (base + 1800, None))
+        self.assertEqual(parse_schedule_spec("clear", now=base), (None, None))
+        with self.assertRaises(ValueError):
+            parse_schedule_spec("tomorrowish", now=base)
+
+        # Two-field relative schedule inputs
+        self.assertEqual(
+            parse_schedule_inputs("2h", "3d", now=base),
+            (base + 7200, base + 3 * 86400),
+        )
+        self.assertEqual(
+            parse_schedule_inputs("2h", "for 3d", now=base),
+            (base + 7200, base + 7200 + 3 * 86400),
+        )
+        self.assertEqual(
+            parse_schedule_inputs("in 2h for 3d", "", now=base),
+            (base + 7200, base + 7200 + 3 * 86400),
+        )
+        self.assertEqual(
+            parse_schedule_inputs("clear", "clear", now=base, existing_opens_at=base + 100, existing_closes_at=base + 200),
+            (None, None),
+        )
+        # Close before/equal open rejected
+        with self.assertRaisesRegex(ValueError, "Close time must be after open time"):
+            parse_schedule_inputs("3d", "2h", now=base)
+        with self.assertRaisesRegex(ValueError, "Close time must be after open time"):
+            parse_schedule_inputs("2h", "2h", now=base)
+
+    def test_temp_role_expiry_record_extend_and_clear(self):
+        async def _run():
+            store = RoleMenuStore(self.conn)
+            bot = SimpleNamespace(_rolemenu_store=store)
+
+            r_vip = _FakeRole(11, "Temp VIP", pos=5)
+            r_perm = _FakeRole(12, "Permanent", pos=5)
+            role_map = {r_vip.id: r_vip, r_perm.id: r_perm}
+
+            panel_toggle = store.create(
+                RolePanel(
+                    panel_id=0,
+                    guild_id=1,
+                    title="Temp Roles",
+                    mode="toggle",
+                    entries=[
+                        RoleEntry(role_id=11, label="Temp VIP", duration_seconds=3600),
+                        RoleEntry(role_id=12, label="Permanent", duration_seconds=0),
+                    ],
+                )
+            )
+            panel_add = store.create(
+                RolePanel(
+                    panel_id=0,
+                    guild_id=1,
+                    title="Temp Claim",
+                    mode="add_only",
+                    entries=[RoleEntry(role_id=11, label="Temp VIP", duration_seconds=3600)],
+                )
+            )
+
+            member = _FakeMember([], uid=501)
+            t0 = 1_700_000_000
+
+            # 1. Grant temp role -> records expiry = t0 + 3600
+            inter1 = _make_fake_inter(member, role_map)
+            await apply_role_selection(bot, inter1, panel_toggle, [11], now_ts=t0)
+            self.assertIn(r_vip, member.roles)
+            rec = store.get_temp_role(1, 501, 11)
+            self.assertIsNotNone(rec)
+            self.assertEqual(rec.panel_id, panel_toggle.panel_id)
+            self.assertEqual(rec.expires_at, t0 + 3600)
+            self.assertIn(f"<t:{t0 + 3600}:R>", _extract_text(inter1.followup.send.call_args.kwargs["view"]))
+
+            # 2. Grant permanent role -> does NOT create expiry row
+            await apply_role_selection(bot, _make_fake_inter(member, role_map), panel_toggle, [12], now_ts=t0)
+            self.assertIsNone(store.get_temp_role(1, 501, 12))
+
+            # 3. Re-grant in add_only mode at t0 + 1000 -> extends expiry from now
+            inter_ext = _make_fake_inter(member, role_map)
+            await apply_role_selection(bot, inter_ext, panel_add, [11], now_ts=t0 + 1000)
+            rec_ext = store.get_temp_role(1, 501, 11)
+            self.assertIsNotNone(rec_ext)
+            self.assertEqual(rec_ext.expires_at, t0 + 1000 + 3600)
+            self.assertIn("Extended", _extract_text(inter_ext.followup.send.call_args.kwargs["view"]))
+
+            # 4. Direct store re-grant also extends from now
+            rec_ext2 = store.record_temp_role(1, 501, 11, panel_toggle.panel_id, 7200, now=t0 + 2000)
+            self.assertEqual(rec_ext2.expires_at, t0 + 2000 + 7200)
+
+            # 5. Manual removal via toggle panel clears expiry row
+            await apply_role_selection(bot, _make_fake_inter(member, role_map), panel_toggle, [11], now_ts=t0 + 2500)
+            self.assertNotIn(r_vip, member.roles)
+            self.assertIsNone(store.get_temp_role(1, 501, 11))
+
+            # 6. Manual removal via on_member_update listener also clears expiry row
+            store.record_temp_role(1, 501, 11, panel_toggle.panel_id, 3600, now=t0)
+            cog = RoleStudio(bot)
+            try:
+                before = SimpleNamespace(id=501, guild=SimpleNamespace(id=1), roles=[r_vip, r_perm])
+                after = SimpleNamespace(id=501, guild=SimpleNamespace(id=1), roles=[r_perm])
+                await cog.on_member_update(before, after)
+                self.assertIsNone(store.get_temp_role(1, 501, 11))
+            finally:
+                cog.cog_unload()
+
+        asyncio.run(_run())
+
+    def test_sweeper_removes_expired_logs_audit_and_tolerates_missing_entities(self):
+        async def _run():
+            store = RoleMenuStore(self.conn)
+            t0 = 1_700_000_000
+
+            r_temp = _FakeRole(21, "Event Pass", pos=5)
+            r_unexp = _FakeRole(22, "Still Active", pos=5)
+            r_high = _FakeRole(23, "Above Bot", pos=99)
+            r_top = _FakeRole(999, "BotTop", pos=50)
+
+            member_ok = _FakeMember([r_temp, r_unexp], uid=601, name="alice")
+            member_high = _FakeMember([r_high], uid=602, name="bob")
+            member_forbid = _FakeMember([r_temp], uid=603, name="charlie")
+
+            async def _forbid_remove(*args, **kwargs):
+                raise RuntimeError("Missing Permissions")
+
+            member_forbid.remove_roles = _forbid_remove  # type: ignore[method-assign]
+
+            audit_views: list = []
+            log_ch = SimpleNamespace(id=750, send=AsyncMock(side_effect=lambda *, view=None: audit_views.append(view)))
+
+            role_map = {r.id: r for r in (r_temp, r_unexp, r_high)}
+            member_map = {601: member_ok, 602: member_high, 603: member_forbid}
+
+            async def _fetch_member(uid):
+                return member_map.get(uid)
+
+            guild1 = SimpleNamespace(
+                id=1,
+                me=SimpleNamespace(top_role=r_top),
+                get_role=lambda rid: role_map.get(rid),
+                get_member=lambda uid: member_map.get(uid),
+                fetch_member=AsyncMock(side_effect=_fetch_member),
+                get_channel=lambda cid: log_ch if cid == 750 else None,
+            )
+
+            bot = SimpleNamespace(
+                _rolemenu_store=store,
+                get_guild=lambda gid: guild1 if gid == 1 else None,
+            )
+
+            panel = store.create(
+                RolePanel(
+                    panel_id=0,
+                    guild_id=1,
+                    title="Event Passes",
+                    log_channel_id=750,
+                    entries=[RoleEntry(role_id=21, label="Event Pass", duration_seconds=600)],
+                )
+            )
+
+            # 1. Expired role on present member -> should be removed + audited + row deleted
+            store.record_temp_role(1, 601, 21, panel.panel_id, 600, now=t0)
+            # 2. Unexpired role -> must stay untouched!
+            store.record_temp_role(1, 601, 22, panel.panel_id, 5000, now=t0)
+            # 3. Missing member -> row deleted, no crash
+            store.record_temp_role(1, 9999, 21, panel.panel_id, 600, now=t0)
+            # 4. Missing role -> row deleted, no crash
+            store.record_temp_role(1, 601, 8888, panel.panel_id, 600, now=t0)
+            # 5. Missing guild -> row deleted, no crash
+            store.record_temp_role(777, 601, 21, panel.panel_id, 600, now=t0)
+            # 6. Role above bot hierarchy -> skipped safely, row deleted, no crash
+            store.record_temp_role(1, 602, 23, panel.panel_id, 600, now=t0)
+            # 7. remove_roles raises permission error -> tolerated, row deleted, no crash
+            store.record_temp_role(1, 603, 21, panel.panel_id, 600, now=t0)
+
+            removed = await sweep_expired_temp_roles(bot, now=t0 + 600)
+            self.assertEqual(removed, 1)
+
+            # Present member lost expired role, kept unexpired role
+            self.assertNotIn(r_temp, member_ok.roles)
+            self.assertIn(r_unexp, member_ok.roles)
+
+            # All due rows cleaned up, unexpired row preserved
+            self.assertIsNone(store.get_temp_role(1, 601, 21))
+            self.assertIsNotNone(store.get_temp_role(1, 601, 22))
+            self.assertIsNone(store.get_temp_role(1, 9999, 21))
+            self.assertIsNone(store.get_temp_role(1, 601, 8888))
+            self.assertIsNone(store.get_temp_role(777, 601, 21))
+            self.assertIsNone(store.get_temp_role(1, 602, 23))
+            self.assertIsNone(store.get_temp_role(1, 603, 21))
+
+            # Audit log written for expired removal
+            self.assertEqual(len(audit_views), 1)
+            audit_txt = _extract_text(audit_views[0])
+            self.assertIn("`remove`", audit_txt)
+            self.assertIn("Temporary role expired", audit_txt)
+            self.assertIn("<@601>", audit_txt)
+            self.assertIn("<@&21>", audit_txt)
+
+            # Cog load starts sweeper loop; cog_unload cancels it
+            cog = RoleStudio(bot)
+            self.assertTrue(cog._sweep_loop.is_running())
+            cog.cog_unload()
+            await asyncio.sleep(0)
+            self.assertFalse(cog._sweep_loop.is_running())
+
+        asyncio.run(_run())
+
+    def test_schedule_window_boundaries_render_and_sweeper_refresh(self):
+        async def _run():
+            store = RoleMenuStore(self.conn)
+            r1 = _FakeRole(31, "Alpha", pos=5)
+            role_map = {31: r1}
+            audit_views: list = []
+            log_ch = SimpleNamespace(id=760, send=AsyncMock(side_effect=lambda *, view=None: audit_views.append(view)))
+
+            edited_views: list = []
+            fake_msg = SimpleNamespace(
+                id=8888,
+                edit=AsyncMock(side_effect=lambda *, view=None: edited_views.append(view)),
+            )
+            panel_ch = SimpleNamespace(
+                id=761,
+                fetch_message=AsyncMock(return_value=fake_msg),
+            )
+            channels = {760: log_ch, 761: panel_ch}
+
+            guild = SimpleNamespace(
+                id=1,
+                get_role=lambda rid: role_map.get(rid),
+                get_channel=lambda cid: channels.get(cid),
+            )
+            bot = SimpleNamespace(
+                _rolemenu_store=store,
+                get_guild=lambda gid: guild if gid == 1 else None,
+                get_channel=lambda cid: channels.get(cid),
+            )
+
+            opens_at = 1_700_010_000
+            closes_at = 1_700_020_000
+
+            panel = store.create(
+                RolePanel(
+                    panel_id=0,
+                    guild_id=1,
+                    channel_id=761,
+                    message_id=8888,
+                    title="Limited Drop",
+                    layout="sections",
+                    mode="toggle",
+                    log_channel_id=760,
+                    opens_at=opens_at,
+                    closes_at=closes_at,
+                    entries=[RoleEntry(role_id=31, label="Alpha", duration_seconds=7 * 86400)],
+                )
+            )
+
+            # Boundary checks: [opens_at, closes_at)
+            self.assertEqual(panel.schedule_state(now=opens_at - 1), "upcoming")
+            self.assertFalse(panel.is_open(now=opens_at - 1))
+            self.assertEqual(panel.schedule_state(now=opens_at), "open")
+            self.assertTrue(panel.is_open(now=opens_at))
+            self.assertEqual(panel.schedule_state(now=closes_at - 1), "open")
+            self.assertTrue(panel.is_open(now=closes_at - 1))
+            self.assertEqual(panel.schedule_state(now=closes_at), "closed")
+            self.assertFalse(panel.is_open(now=closes_at))
+
+            # Distinct closed/upcoming rendering across all 3 layouts + duration tag when open
+            for layout in ("sections", "buttons", "dropdown"):
+                panel.layout = layout
+                store.update(panel)
+                p = store.get(panel.panel_id)
+
+                v_up = build_live_panel_view(bot, p, now=opens_at - 1)
+                self.assertTrue(v_up.is_persistent())
+                self.assertLessEqual(_count_nodes(v_up.to_components()), discord.ui.DesignerView.MAX_ITEMS)
+                self.assertIn("Opens Soon", _extract_text(v_up))
+
+                v_open = build_live_panel_view(bot, p, now=opens_at)
+                self.assertTrue(v_open.is_persistent())
+                self.assertLessEqual(_count_nodes(v_open.to_components()), discord.ui.DesignerView.MAX_ITEMS)
+                self.assertNotIn("Opens Soon", _extract_text(v_open))
+                self.assertNotIn("Role Panel Closed", _extract_text(v_open))
+                # Duration tag shown in open UI (TextDisplay for sections, label for buttons/dropdown)
+                serialized = json.dumps(v_open.to_components())
+                self.assertIn("1w", serialized)
+
+                v_closed = build_live_panel_view(bot, p, now=closes_at)
+                self.assertTrue(v_closed.is_persistent())
+                self.assertLessEqual(_count_nodes(v_closed.to_components()), discord.ui.DesignerView.MAX_ITEMS)
+                self.assertIn("Role Panel Closed", _extract_text(v_closed))
+
+            # Click enforcement at exact boundaries
+            member = _FakeMember([], uid=701)
+
+            # 1. opens_at - 1 -> DENIED, analytics denied=1, audit log deny
+            inter_before = _make_fake_inter(member, role_map, channels=channels)
+            await apply_role_selection(bot, inter_before, panel, [31], now_ts=opens_at - 1)
+            self.assertEqual(member.roles, [])
+            s1 = store.get_stats(panel.panel_id)
+            self.assertEqual((s1.clicks, s1.grants, s1.denied), (1, 0, 1))
+            self.assertIn("not open yet", _extract_text(inter_before.followup.send.call_args.kwargs["view"]))
+            self.assertIn("`deny`", _extract_text(audit_views[-1]))
+
+            # 2. opens_at -> ALLOWED, role granted
+            await apply_role_selection(bot, _make_fake_inter(member, role_map, channels=channels), panel, [31], now_ts=opens_at)
+            self.assertEqual([r.id for r in member.roles], [31])
+            s2 = store.get_stats(panel.panel_id)
+            self.assertEqual((s2.clicks, s2.grants, s2.denied), (2, 1, 1))
+
+            # 3. closes_at - 1 -> ALLOWED (toggle removes role)
+            await apply_role_selection(bot, _make_fake_inter(member, role_map, channels=channels), panel, [31], now_ts=closes_at - 1)
+            self.assertEqual(member.roles, [])
+
+            # 4. closes_at -> DENIED, analytics denied=2
+            inter_after = _make_fake_inter(member, role_map, channels=channels)
+            await apply_role_selection(bot, inter_after, panel, [31], now_ts=closes_at)
+            self.assertEqual(member.roles, [])
+            s4 = store.get_stats(panel.panel_id)
+            self.assertEqual(s4.denied, 2)
+            self.assertIn("closed", _extract_text(inter_after.followup.send.call_args.kwargs["view"]).lower())
+
+            # Best-effort live message refresh on state flips via sweeper
+            state_cache: dict[int, str] = {}
+            # First tick seeds state ("upcoming"), no edit yet
+            self.assertEqual(await refresh_flipped_scheduled_panels(bot, state_cache, now=opens_at - 10), 0)
+            self.assertEqual(state_cache[panel.panel_id], "upcoming")
+            # State flips upcoming -> open: refreshes live message!
+            self.assertEqual(await refresh_flipped_scheduled_panels(bot, state_cache, now=opens_at), 1)
+            self.assertEqual(state_cache[panel.panel_id], "open")
+            self.assertNotIn("Opens Soon", _extract_text(edited_views[-1]))
+            # Same state on next tick: no redundant edit
+            self.assertEqual(await refresh_flipped_scheduled_panels(bot, state_cache, now=opens_at + 60), 0)
+            # State flips open -> closed: refreshes live message to closed view!
+            self.assertEqual(await refresh_flipped_scheduled_panels(bot, state_cache, now=closes_at), 1)
+            self.assertEqual(state_cache[panel.panel_id], "closed")
+            self.assertIn("Role Panel Closed", _extract_text(edited_views[-1]))
+
+        asyncio.run(_run())
+
+    def test_studio_entry_duration_and_schedule_modals(self):
+        async def _run():
+            store = RoleMenuStore(self.conn)
+            r1 = _FakeRole(41, "Temp Pass", pos=5)
+            guild = SimpleNamespace(id=1, get_role=lambda rid: r1 if rid == 41 else None)
+            bot = SimpleNamespace(_rolemenu_store=store, get_guild=lambda gid: guild if gid == 1 else None)
+
+            panel = store.create(
+                RolePanel(
+                    panel_id=0,
+                    guild_id=1,
+                    channel_id=10,
+                    title="Studio Test",
+                    entries=[RoleEntry(role_id=41, label="Temp Pass")],
+                )
+            )
+            studio = RoleStudioView(bot, owner_id=1, guild_id=1, channel_id=10, panel=panel, tab="style")
+
+            # StyleRoleModal stays <= 5 components and validates human durations
+            modal = StyleRoleModal(studio, 0, "Temp Pass")
+            self.assertLessEqual(len(modal.children), 5)
+
+            inter_edit = SimpleNamespace(
+                response=SimpleNamespace(is_done=lambda: False, edit_message=AsyncMock(), send_message=AsyncMock()),
+            )
+            modal.duration_in.value = "12h"
+            await modal.callback(inter_edit)
+            self.assertEqual(studio.panel.entries[0].duration_seconds, 12 * 3600)
+
+            # Invalid duration rejected with ephemeral error, existing value preserved
+            inter_bad = SimpleNamespace(
+                response=SimpleNamespace(is_done=lambda: False, edit_message=AsyncMock(), send_message=AsyncMock()),
+            )
+            modal.duration_in.value = "notaduration"
+            await modal.callback(inter_bad)
+            inter_bad.response.send_message.assert_awaited_once()
+            self.assertEqual(studio.panel.entries[0].duration_seconds, 12 * 3600)
+
+            # ScheduleModal stays <= 5 components, parses shorthand, and clears
+            smodal = ScheduleModal(studio)
+            self.assertLessEqual(len(smodal.children), 5)
+            smodal.opens_in.value = "in 2h for 3d"
+            smodal.closes_in.value = ""
+            smodal.clear_chk._value = False
+            await smodal.callback(inter_edit)
+            self.assertIsNotNone(studio.panel.opens_at)
+            self.assertIsNotNone(studio.panel.closes_at)
+            self.assertEqual(studio.panel.closes_at - studio.panel.opens_at, 3 * 86400)
+
+            # Studio preview in upcoming/closed state stays <= 40 nodes across all 5 tabs
+            for tab in ("build", "style", "gates", "packs", "manage"):
+                sv = RoleStudioView(bot, owner_id=1, guild_id=1, channel_id=10, panel=studio.panel, tab=tab)
+                self.assertLessEqual(_count_nodes(sv.to_components()), discord.ui.DesignerView.MAX_ITEMS)
+                self.assertIn("Opens Soon", _extract_text(sv))
+
+            # Clear via checkbox
+            smodal.clear_chk._value = True
+            await smodal.callback(inter_edit)
+            self.assertIsNone(studio.panel.opens_at)
+            self.assertIsNone(studio.panel.closes_at)
+
+        asyncio.run(_run())
+
+    def test_export_import_v1_compat_and_v2_duration_schedule_roundtrip(self):
+        store = RoleMenuStore(self.conn)
+        r1 = _FakeRole(101, "VIP", pos=5)
+        r2 = _FakeRole(102, "Guest", pos=5)
+        role_map = {101: r1, 102: r2}
+        guild = SimpleNamespace(id=50, get_role=lambda rid: role_map.get(rid))
+
+        # 1. v1 export payload (no duration_seconds, no opens_at/closes_at) imports cleanly with duration=0
+        v1_payload = {
+            "schema_version": 1,
+            "title": "Legacy v1 Panel",
+            "description": "Imported from v1",
+            "footer": "",
+            "color": 0x5865F2,
+            "layout": "buttons",
+            "mode": "toggle",
+            "show_counts": False,
+            "thumbnail_url": "",
+            "banner_url": "",
+            "required_role_id": None,
+            "blocked_role_id": None,
+            "max_roles": 0,
+            "cooldown_seconds": 10,
+            "exclusive_group": "",
+            "placeholder": "Choose roles...",
+            "entries": [
+                {"role_id": 101, "label": "VIP", "description": "", "emoji": "", "style": "success"},
+                {"role_id": 102, "label": "Guest", "description": "", "emoji": "", "style": "secondary"},
+            ],
+        }
+        v1_imported = import_panel_config(store, guild, json.dumps(v1_payload), channel_id=10)
+        self.assertEqual(v1_imported.title, "Legacy v1 Panel")
+        self.assertEqual([e.duration_seconds for e in v1_imported.entries], [0, 0])
+        self.assertIsNone(v1_imported.opens_at)
+        self.assertIsNone(v1_imported.closes_at)
+
+        # 2. v2 export/import round-trips duration_seconds and opens_at/closes_at
+        v2_panel = store.create(
+            RolePanel(
+                panel_id=0,
+                guild_id=50,
+                title="Timed VIP",
+                layout="sections",
+                mode="toggle",
+                opens_at=1_700_010_000,
+                closes_at=1_700_096_400,
+                entries=[
+                    RoleEntry(role_id=101, label="VIP", duration_seconds=7 * 86400, style="primary"),
+                    RoleEntry(role_id=102, label="Guest", duration_seconds=1800, style="secondary"),
+                ],
+            )
+        )
+        exported = export_panel_config(v2_panel)
+        self.assertEqual(exported["schema_version"], EXPORT_SCHEMA_VERSION)
+        self.assertEqual(exported["opens_at"], 1_700_010_000)
+        self.assertEqual(exported["closes_at"], 1_700_096_400)
+        self.assertEqual(exported["entries"][0]["duration_seconds"], 7 * 86400)
+        self.assertEqual(exported["entries"][1]["duration_seconds"], 1800)
+
+        reimported = import_panel_config(store, guild, export_panel_json(v2_panel), channel_id=20)
+        self.assertEqual(export_panel_config(reimported), exported)
+        self.assertEqual([e.duration_seconds for e in reimported.entries], [7 * 86400, 1800])
+        self.assertEqual((reimported.opens_at, reimported.closes_at), (1_700_010_000, 1_700_096_400))
+
+        # 3. Invalid duration_seconds or schedule bounds rejected
+        bad_dur = dict(exported)
+        bad_dur["entries"] = [{"role_id": 101, "duration_seconds": -10}]
+        with self.assertRaisesRegex(ValueError, "duration_seconds"):
+            validate_panel_import(bad_dur, guild=guild)
+
+        bad_sched = dict(exported)
+        bad_sched["opens_at"] = 1_700_050_000
+        bad_sched["closes_at"] = 1_700_010_000
+        with self.assertRaisesRegex(ValueError, "closes_at"):
+            validate_panel_import(bad_sched, guild=guild)
+
+    def test_store_migration_from_b831827_schema(self):
+        # Exact b831827 25-column rolemenu_panels + rolemenu_entry_stats (no opens_at/closes_at/temp_roles)
+        self.conn.executescript(
+            """
+            CREATE TABLE rolemenu_panels (
+                panel_id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                guild_id         INTEGER NOT NULL,
+                channel_id       INTEGER,
+                message_id       INTEGER,
+                title            TEXT NOT NULL DEFAULT 'Pick Your Roles',
+                description      TEXT NOT NULL DEFAULT 'Choose roles below to customize your profile.',
+                footer           TEXT NOT NULL DEFAULT '',
+                color            INTEGER NOT NULL DEFAULT 5793266,
+                layout           TEXT NOT NULL DEFAULT 'sections',
+                mode             TEXT NOT NULL DEFAULT 'toggle',
+                show_counts      INTEGER NOT NULL DEFAULT 0,
+                thumbnail_url    TEXT NOT NULL DEFAULT '',
+                banner_url       TEXT NOT NULL DEFAULT '',
+                required_role_id INTEGER,
+                blocked_role_id  INTEGER,
+                max_roles        INTEGER NOT NULL DEFAULT 0,
+                placeholder      TEXT NOT NULL DEFAULT 'Choose roles...',
+                entries          TEXT NOT NULL DEFAULT '[]',
+                log_channel_id   INTEGER,
+                cooldown_seconds INTEGER NOT NULL DEFAULT 0,
+                exclusive_group  TEXT NOT NULL DEFAULT '',
+                clicks           INTEGER NOT NULL DEFAULT 0,
+                grants           INTEGER NOT NULL DEFAULT 0,
+                removals         INTEGER NOT NULL DEFAULT 0,
+                denied           INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE rolemenu_entry_stats (
+                panel_id INTEGER NOT NULL,
+                role_id  INTEGER NOT NULL,
+                grants   INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (panel_id, role_id)
+            );
+            INSERT INTO rolemenu_panels
+                (guild_id, channel_id, message_id, title, layout, mode, entries,
+                 log_channel_id, cooldown_seconds, exclusive_group, clicks, grants, removals, denied)
+            VALUES
+                (9, 100, 200, 'Round 3 Panel', 'sections', 'toggle',
+                 '[{"role_id": 55, "label": "Member", "description": "", "emoji": "", "style": "primary"}]',
+                 300, 15, 'teams', 10, 8, 1, 1);
+            INSERT INTO rolemenu_entry_stats (panel_id, role_id, grants) VALUES (1, 55, 8);
+            """
+        )
+        self.conn.commit()
+
+        # Migrate twice to verify idempotency
+        store = RoleMenuStore(self.conn)
+        store = RoleMenuStore(self.conn)
+
+        cols = {r[1] for r in self.conn.execute("PRAGMA table_info(rolemenu_panels)").fetchall()}
+        self.assertIn("opens_at", cols)
+        self.assertIn("closes_at", cols)
+
+        tables = {
+            r[0]
+            for r in self.conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+        }
+        self.assertIn("rolemenu_temp_roles", tables)
+
+        loaded = store.get_by_message(200)
+        self.assertIsNotNone(loaded)
+        self.assertEqual(loaded.title, "Round 3 Panel")
+        self.assertEqual(loaded.entries[0].duration_seconds, 0)
+        self.assertIsNone(loaded.opens_at)
+        self.assertIsNone(loaded.closes_at)
+        self.assertEqual((loaded.clicks, loaded.grants, loaded.removals, loaded.denied), (10, 8, 1, 1))
+        self.assertEqual(store.get_stats(loaded.panel_id).entry_grants, {55: 8})
+
+        # New Round 4 columns & temp_roles table operate cleanly on migrated DB
+        loaded.opens_at = 1_700_000_000
+        loaded.closes_at = 1_700_050_000
+        loaded.entries[0].duration_seconds = 3600
+        updated = store.update(loaded)
+        self.assertEqual((updated.opens_at, updated.closes_at), (1_700_000_000, 1_700_050_000))
+        self.assertEqual(updated.entries[0].duration_seconds, 3600)
+        self.assertEqual((updated.clicks, updated.grants), (10, 8))  # stats untouched
+
+        rec = store.record_temp_role(9, 42, 55, loaded.panel_id, 3600, now=1_700_001_000)
+        self.assertIsNotNone(rec)
+        self.assertEqual(store.get_temp_role(9, 42, 55).expires_at, 1_700_004_600)
 
 
 if __name__ == "__main__":

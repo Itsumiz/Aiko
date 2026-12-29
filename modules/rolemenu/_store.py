@@ -1,16 +1,20 @@
 import json
 import re
 import sqlite3
+import time
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
 import discord
 
+from core import time as timeutil
+
 VALID_LAYOUTS = ("sections", "buttons", "dropdown")
 VALID_MODES = ("toggle", "switch", "add_only", "remove_only")
 VALID_STYLES = ("secondary", "primary", "success", "danger")
 
-EXPORT_SCHEMA_VERSION = 1
+EXPORT_SCHEMA_VERSION = 2
+SUPPORTED_IMPORT_SCHEMA_VERSIONS = (1, 2)
 
 MAX_TITLE_LENGTH = 120
 MAX_DESCRIPTION_LENGTH = 1500
@@ -22,11 +26,21 @@ MAX_ENTRY_LABEL = 80
 MAX_ENTRY_DESCRIPTION = 100
 MAX_ENTRY_EMOJI = 64
 MAX_COOLDOWN_SECONDS = 86400
+MAX_TEMP_DURATION_SECONDS = 365 * 86400
+MAX_SCHEDULE_OFFSET_SECONDS = 365 * 86400
 MAX_EXCLUSIVE_GROUP = 40
 MAX_IMPORT_BYTES = 65536
 
 _CUSTOM_EMOJI_RE = re.compile(r"^<a?:[a-zA-Z0-9_]+:\d+>$")
 _HEX_RE = re.compile(r"^(?:#|0x)?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
+_SCHED_IN_FOR_RE = re.compile(r"^in\s+(.+?)\s+for\s+(.+)$", re.IGNORECASE)
+_SCHED_IN_RE = re.compile(r"^in\s+(.+)$", re.IGNORECASE)
+_SCHED_FOR_RE = re.compile(r"^for\s+(.+)$", re.IGNORECASE)
+_CLEAR_DURATION_TOKENS = frozenset(
+    {"0", "0s", "0m", "0h", "0d", "none", "off", "perm", "permanent", "forever", "clear"}
+)
+_CLEAR_OPEN_TOKENS = frozenset({"clear", "none", "off", "now", "0", "0s", "always"})
+_CLEAR_CLOSE_TOKENS = frozenset({"clear", "none", "off", "never", "0", "0s", "always"})
 _BMP_EMOJI = frozenset(
     "✨⭐❤️❤✅❌⚡☀️☀☁️☁❄️❄⚠️⚠♻️♻⏰⏱️⏳⌛⚙️⚙⚔️⚔️🛡️🛡✉️✉✏️✏✒️✒✂️✂✔️✔✖️✖➕➖➗♾️❗❓‼️⁉️☑️⭕⛔🚫🔴🟠🟡🟢🔵🟣⚫⚪🟤"
 )
@@ -96,6 +110,151 @@ def _validate_optional_id(raw, *, name: str) -> int | None:
     return raw
 
 
+def _validate_optional_ts(raw, *, name: str) -> int | None:
+    if raw is None:
+        return None
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw <= 0:
+        raise ValueError(f"`{name}` must be a positive integer Unix timestamp or null.")
+    return raw
+
+
+def parse_entry_duration(raw: str | int | None) -> int:
+    """Parse a human duration string (e.g. '7d', '12h', '30m') into seconds; 0 = permanent."""
+    if raw is None:
+        return 0
+    if isinstance(raw, bool):
+        raise ValueError("Duration must be a string (e.g. `7d`, `12h`, `30m`) or integer seconds.")
+    if isinstance(raw, int):
+        if raw < 0 or raw > MAX_TEMP_DURATION_SECONDS:
+            raise ValueError(
+                f"Duration must be between `0` and `{timeutil.format_duration(MAX_TEMP_DURATION_SECONDS)}`."
+            )
+        return raw
+    if not isinstance(raw, str):
+        raise ValueError("Duration must be a string like `7d`, `12h`, or `30m` (or `0` for permanent).")
+
+    text = raw.strip()
+    if not text or text.lower() in _CLEAR_DURATION_TOKENS:
+        return 0
+
+    delta = timeutil.parse_duration(
+        text,
+        min_seconds=1,
+        max_seconds=MAX_TEMP_DURATION_SECONDS,
+    )
+    return int(delta.total_seconds())
+
+
+def parse_schedule_spec(
+    raw: str,
+    *,
+    now: int | None = None,
+) -> tuple[int | None, int | None]:
+    """Parse a relative schedule string like 'in 2h for 3d', 'for 12h', 'in 1d', or 'clear'."""
+    ts = int(time.time()) if now is None else int(now)
+    text = (raw or "").strip()
+    if not text or text.lower() in _CLEAR_OPEN_TOKENS:
+        return None, None
+
+    m = _SCHED_IN_FOR_RE.match(text)
+    if m:
+        open_delta = timeutil.parse_duration(
+            m.group(1),
+            min_seconds=1,
+            max_seconds=MAX_SCHEDULE_OFFSET_SECONDS,
+        )
+        dur_delta = timeutil.parse_duration(
+            m.group(2),
+            min_seconds=1,
+            max_seconds=MAX_SCHEDULE_OFFSET_SECONDS,
+        )
+        opens_at = ts + int(open_delta.total_seconds())
+        closes_at = opens_at + int(dur_delta.total_seconds())
+        return opens_at, closes_at
+
+    m = _SCHED_FOR_RE.match(text)
+    if m:
+        dur_delta = timeutil.parse_duration(
+            m.group(1),
+            min_seconds=1,
+            max_seconds=MAX_SCHEDULE_OFFSET_SECONDS,
+        )
+        return None, ts + int(dur_delta.total_seconds())
+
+    m = _SCHED_IN_RE.match(text)
+    if m:
+        open_delta = timeutil.parse_duration(
+            m.group(1),
+            min_seconds=1,
+            max_seconds=MAX_SCHEDULE_OFFSET_SECONDS,
+        )
+        return ts + int(open_delta.total_seconds()), None
+
+    raise ValueError(
+        f"Invalid schedule `{raw}` (try e.g. `in 2h for 3d`, `for 12h`, `in 1d`, or `clear`)."
+    )
+
+
+def parse_schedule_inputs(
+    opens_raw: str = "",
+    closes_raw: str = "",
+    *,
+    now: int | None = None,
+    existing_opens_at: int | None = None,
+    existing_closes_at: int | None = None,
+) -> tuple[int | None, int | None]:
+    """Parse Studio schedule inputs (single 'in X for Y' shorthand or two relative duration fields)."""
+    ts = int(time.time()) if now is None else int(now)
+    o_text = (opens_raw or "").strip()
+    c_text = (closes_raw or "").strip()
+
+    if o_text and not c_text and _SCHED_IN_FOR_RE.match(o_text):
+        return parse_schedule_spec(o_text, now=ts)
+
+    opens_at = existing_opens_at
+    if o_text:
+        if o_text.lower() in _CLEAR_OPEN_TOKENS:
+            opens_at = None
+        else:
+            m = _SCHED_IN_RE.match(o_text)
+            dur_str = m.group(1) if m else o_text
+            delta = timeutil.parse_duration(
+                dur_str,
+                min_seconds=1,
+                max_seconds=MAX_SCHEDULE_OFFSET_SECONDS,
+            )
+            opens_at = ts + int(delta.total_seconds())
+
+    closes_at = existing_closes_at
+    if c_text:
+        if c_text.lower() in _CLEAR_CLOSE_TOKENS:
+            closes_at = None
+        else:
+            m_for = _SCHED_FOR_RE.match(c_text)
+            if m_for:
+                delta = timeutil.parse_duration(
+                    m_for.group(1),
+                    min_seconds=1,
+                    max_seconds=MAX_SCHEDULE_OFFSET_SECONDS,
+                )
+                base = opens_at if opens_at is not None else ts
+                closes_at = base + int(delta.total_seconds())
+            else:
+                m_in = _SCHED_IN_RE.match(c_text)
+                dur_str = m_in.group(1) if m_in else c_text
+                delta = timeutil.parse_duration(
+                    dur_str,
+                    min_seconds=1,
+                    max_seconds=MAX_SCHEDULE_OFFSET_SECONDS,
+                )
+                closes_at = ts + int(delta.total_seconds())
+
+    if opens_at is not None and closes_at is not None and closes_at <= opens_at:
+        raise ValueError("Close time must be after open time.")
+
+    return opens_at, closes_at
+
+
 def _validate_color(raw) -> int:
     if raw is None:
         return 0x5865F2
@@ -122,6 +281,7 @@ class RoleEntry:
     description: str = ""
     emoji: str = ""
     style: str = "secondary"
+    duration_seconds: int = 0
 
     def to_dict(self) -> dict:
         return {
@@ -130,6 +290,7 @@ class RoleEntry:
             "description": self.description,
             "emoji": self.emoji,
             "style": self.style if self.style in VALID_STYLES else "secondary",
+            "duration_seconds": max(0, min(MAX_TEMP_DURATION_SECONDS, int(self.duration_seconds))),
         }
 
     @classmethod
@@ -137,13 +298,28 @@ class RoleEntry:
         style = str(data.get("style", "secondary"))
         if style not in VALID_STYLES:
             style = "secondary"
+        raw_dur = data.get("duration_seconds", 0)
+        try:
+            dur = max(0, min(MAX_TEMP_DURATION_SECONDS, int(raw_dur or 0)))
+        except (TypeError, ValueError):
+            dur = 0
         return cls(
             role_id=int(data["role_id"]),
             label=str(data.get("label", ""))[:MAX_ENTRY_LABEL],
             description=str(data.get("description", ""))[:MAX_ENTRY_DESCRIPTION],
             emoji=str(data.get("emoji", ""))[:MAX_ENTRY_EMOJI],
             style=style,
+            duration_seconds=dur,
         )
+
+
+@dataclass(slots=True)
+class TempRoleRecord:
+    guild_id: int
+    user_id: int
+    role_id: int
+    panel_id: int
+    expires_at: int
 
 
 @dataclass(slots=True)
@@ -188,17 +364,37 @@ class RolePanel:
     grants: int = 0
     removals: int = 0
     denied: int = 0
+    opens_at: int | None = None
+    closes_at: int | None = None
 
     @property
     def role_ids(self) -> list[int]:
         return [e.role_id for e in self.entries]
+
+    def entry_for(self, role_id: int) -> RoleEntry | None:
+        for e in self.entries:
+            if e.role_id == role_id:
+                return e
+        return None
+
+    def schedule_state(self, *, now: int | None = None) -> str:
+        """Return 'open', 'upcoming', or 'closed' for the panel schedule window [opens_at, closes_at)."""
+        ts = int(time.time()) if now is None else int(now)
+        if self.opens_at is not None and ts < self.opens_at:
+            return "upcoming"
+        if self.closes_at is not None and ts >= self.closes_at:
+            return "closed"
+        return "open"
+
+    def is_open(self, *, now: int | None = None) -> bool:
+        return self.schedule_state(now=now) == "open"
 
 
 _PANEL_COLUMNS = (
     "panel_id, guild_id, channel_id, message_id, title, description, footer, color, "
     "layout, mode, show_counts, thumbnail_url, banner_url, required_role_id, blocked_role_id, "
     "max_roles, placeholder, entries, log_channel_id, cooldown_seconds, exclusive_group, "
-    "clicks, grants, removals, denied"
+    "clicks, grants, removals, denied, opens_at, closes_at"
 )
 
 
@@ -235,7 +431,9 @@ class RoleMenuStore:
                 clicks           INTEGER NOT NULL DEFAULT 0,
                 grants           INTEGER NOT NULL DEFAULT 0,
                 removals         INTEGER NOT NULL DEFAULT 0,
-                denied           INTEGER NOT NULL DEFAULT 0
+                denied           INTEGER NOT NULL DEFAULT 0,
+                opens_at         INTEGER,
+                closes_at        INTEGER
             );
             CREATE INDEX IF NOT EXISTS idx_rolemenu_guild
                 ON rolemenu_panels (guild_id, panel_id DESC);
@@ -247,10 +445,20 @@ class RoleMenuStore:
                 grants   INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (panel_id, role_id)
             );
+            CREATE TABLE IF NOT EXISTS rolemenu_temp_roles (
+                guild_id   INTEGER NOT NULL,
+                user_id    INTEGER NOT NULL,
+                role_id    INTEGER NOT NULL,
+                panel_id   INTEGER NOT NULL,
+                expires_at INTEGER NOT NULL,
+                PRIMARY KEY (guild_id, user_id, role_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_rolemenu_temp_expires
+                ON rolemenu_temp_roles (expires_at);
             """
         )
 
-        # Idempotent migration for existing databases created prior to advanced layer
+        # Idempotent migration for existing databases created prior to advanced / round 4 layers
         cols = {
             r[1] for r in self.conn.execute("PRAGMA table_info(rolemenu_panels)").fetchall()
         }
@@ -262,6 +470,8 @@ class RoleMenuStore:
             ("grants", "INTEGER NOT NULL DEFAULT 0"),
             ("removals", "INTEGER NOT NULL DEFAULT 0"),
             ("denied", "INTEGER NOT NULL DEFAULT 0"),
+            ("opens_at", "INTEGER"),
+            ("closes_at", "INTEGER"),
         )
         for col, col_def in migrations:
             if col not in cols:
@@ -304,6 +514,8 @@ class RoleMenuStore:
             grants=max(0, int(r[22] or 0)),
             removals=max(0, int(r[23] or 0)),
             denied=max(0, int(r[24] or 0)),
+            opens_at=int(r[25]) if r[25] is not None else None,
+            closes_at=int(r[26]) if r[26] is not None else None,
         )
 
     def create(self, panel: RolePanel) -> RolePanel:
@@ -315,8 +527,8 @@ class RoleMenuStore:
             (guild_id, channel_id, message_id, title, description, footer, color,
              layout, mode, show_counts, thumbnail_url, banner_url,
              required_role_id, blocked_role_id, max_roles, placeholder, entries,
-             log_channel_id, cooldown_seconds, exclusive_group)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             log_channel_id, cooldown_seconds, exclusive_group, opens_at, closes_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 panel.guild_id,
@@ -339,6 +551,8 @@ class RoleMenuStore:
                 panel.log_channel_id,
                 max(0, min(MAX_COOLDOWN_SECONDS, int(panel.cooldown_seconds))),
                 panel.exclusive_group.strip()[:MAX_EXCLUSIVE_GROUP],
+                int(panel.opens_at) if panel.opens_at is not None else None,
+                int(panel.closes_at) if panel.closes_at is not None else None,
             ),
         )
         self.conn.commit()
@@ -369,7 +583,9 @@ class RoleMenuStore:
                 entries = ?,
                 log_channel_id = ?,
                 cooldown_seconds = ?,
-                exclusive_group = ?
+                exclusive_group = ?,
+                opens_at = ?,
+                closes_at = ?
             WHERE panel_id = ? AND guild_id = ?
             """,
             (
@@ -392,6 +608,8 @@ class RoleMenuStore:
                 panel.log_channel_id,
                 max(0, min(MAX_COOLDOWN_SECONDS, int(panel.cooldown_seconds))),
                 panel.exclusive_group.strip()[:MAX_EXCLUSIVE_GROUP],
+                int(panel.opens_at) if panel.opens_at is not None else None,
+                int(panel.closes_at) if panel.closes_at is not None else None,
                 panel.panel_id,
                 panel.guild_id,
             ),
@@ -451,6 +669,132 @@ class RoleMenuStore:
             (guild_id, exclude_panel_id, group_key),
         ).fetchall()
         return [self._row(r) for r in rows]
+
+    def list_scheduled_live_panels(self) -> list[RolePanel]:
+        """Return published panels that have an open or close schedule timestamp."""
+        rows = self.conn.execute(
+            f"SELECT {_PANEL_COLUMNS} FROM rolemenu_panels "
+            "WHERE (opens_at IS NOT NULL OR closes_at IS NOT NULL) "
+            "AND channel_id IS NOT NULL AND message_id IS NOT NULL"
+        ).fetchall()
+        return [self._row(r) for r in rows]
+
+    # ── Temporary Role Expiry Tracking ───────────────────────────────────────
+
+    def record_temp_role(
+        self,
+        guild_id: int,
+        user_id: int,
+        role_id: int,
+        panel_id: int,
+        duration_seconds: int,
+        *,
+        now: int | None = None,
+    ) -> TempRoleRecord | None:
+        """Record or extend a temporary role expiry from now. Duration <= 0 clears any expiry."""
+        dur = int(duration_seconds)
+        if dur <= 0:
+            self.clear_temp_role(guild_id, user_id, role_id)
+            return None
+        dur = min(MAX_TEMP_DURATION_SECONDS, dur)
+        ts = int(time.time()) if now is None else int(now)
+        expires_at = ts + dur
+        self.conn.execute(
+            """
+            INSERT INTO rolemenu_temp_roles (guild_id, user_id, role_id, panel_id, expires_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(guild_id, user_id, role_id) DO UPDATE SET
+                panel_id = excluded.panel_id,
+                expires_at = excluded.expires_at
+            """,
+            (int(guild_id), int(user_id), int(role_id), int(panel_id), int(expires_at)),
+        )
+        self.conn.commit()
+        return TempRoleRecord(
+            guild_id=int(guild_id),
+            user_id=int(user_id),
+            role_id=int(role_id),
+            panel_id=int(panel_id),
+            expires_at=int(expires_at),
+        )
+
+    def get_temp_role(self, guild_id: int, user_id: int, role_id: int) -> TempRoleRecord | None:
+        row = self.conn.execute(
+            "SELECT guild_id, user_id, role_id, panel_id, expires_at "
+            "FROM rolemenu_temp_roles WHERE guild_id = ? AND user_id = ? AND role_id = ?",
+            (int(guild_id), int(user_id), int(role_id)),
+        ).fetchone()
+        if not row:
+            return None
+        return TempRoleRecord(
+            guild_id=int(row[0]),
+            user_id=int(row[1]),
+            role_id=int(row[2]),
+            panel_id=int(row[3]),
+            expires_at=int(row[4]),
+        )
+
+    def clear_temp_role(self, guild_id: int, user_id: int, role_id: int) -> bool:
+        cur = self.conn.execute(
+            "DELETE FROM rolemenu_temp_roles WHERE guild_id = ? AND user_id = ? AND role_id = ?",
+            (int(guild_id), int(user_id), int(role_id)),
+        )
+        self.conn.commit()
+        return cur.rowcount > 0
+
+    def get_due_temp_roles(
+        self,
+        *,
+        now: int | None = None,
+        limit: int = 100,
+    ) -> list[TempRoleRecord]:
+        ts = int(time.time()) if now is None else int(now)
+        rows = self.conn.execute(
+            "SELECT guild_id, user_id, role_id, panel_id, expires_at "
+            "FROM rolemenu_temp_roles WHERE expires_at <= ? ORDER BY expires_at ASC LIMIT ?",
+            (ts, max(1, int(limit))),
+        ).fetchall()
+        return [
+            TempRoleRecord(
+                guild_id=int(r[0]),
+                user_id=int(r[1]),
+                role_id=int(r[2]),
+                panel_id=int(r[3]),
+                expires_at=int(r[4]),
+            )
+            for r in rows
+        ]
+
+    def list_temp_roles(
+        self,
+        guild_id: int,
+        *,
+        user_id: int | None = None,
+        panel_id: int | None = None,
+    ) -> list[TempRoleRecord]:
+        clauses = ["guild_id = ?"]
+        params: list[int] = [int(guild_id)]
+        if user_id is not None:
+            clauses.append("user_id = ?")
+            params.append(int(user_id))
+        if panel_id is not None:
+            clauses.append("panel_id = ?")
+            params.append(int(panel_id))
+        rows = self.conn.execute(
+            "SELECT guild_id, user_id, role_id, panel_id, expires_at "
+            f"FROM rolemenu_temp_roles WHERE {' AND '.join(clauses)} ORDER BY expires_at ASC",
+            tuple(params),
+        ).fetchall()
+        return [
+            TempRoleRecord(
+                guild_id=int(r[0]),
+                user_id=int(r[1]),
+                role_id=int(r[2]),
+                panel_id=int(r[3]),
+                expires_at=int(r[4]),
+            )
+            for r in rows
+        ]
 
     def delete(self, guild_id: int, panel_id: int) -> bool:
         cur = self.conn.execute(
@@ -546,6 +890,8 @@ def export_panel_config(panel: RolePanel) -> dict:
         "max_roles": max(0, min(MAX_ENTRIES, int(panel.max_roles))),
         "cooldown_seconds": max(0, min(MAX_COOLDOWN_SECONDS, int(panel.cooldown_seconds))),
         "exclusive_group": panel.exclusive_group.strip()[:MAX_EXCLUSIVE_GROUP],
+        "opens_at": panel.opens_at,
+        "closes_at": panel.closes_at,
         "placeholder": panel.placeholder,
         "entries": [e.to_dict() for e in panel.entries[:MAX_ENTRIES]],
     }
@@ -587,9 +933,10 @@ def validate_panel_import(
         raise ValueError("Import payload must be a JSON object at top level.")
 
     version = data.get("schema_version")
-    if isinstance(version, bool) or version != EXPORT_SCHEMA_VERSION:
+    if isinstance(version, bool) or version not in SUPPORTED_IMPORT_SCHEMA_VERSIONS:
+        supported = ", ".join(str(v) for v in SUPPORTED_IMPORT_SCHEMA_VERSIONS)
         raise ValueError(
-            f"Unsupported or missing `schema_version` (expected `{EXPORT_SCHEMA_VERSION}`)."
+            f"Unsupported or missing `schema_version` (expected one of: {supported})."
         )
 
     # Strings & length bounds
@@ -662,6 +1009,10 @@ def validate_panel_import(
         minimum=0,
         maximum=MAX_COOLDOWN_SECONDS,
     )
+    opens_at = _validate_optional_ts(data.get("opens_at"), name="opens_at")
+    closes_at = _validate_optional_ts(data.get("closes_at"), name="closes_at")
+    if opens_at is not None and closes_at is not None and closes_at <= opens_at:
+        raise ValueError("`closes_at` must be greater than `opens_at`.")
 
     # Entries
     raw_entries = data.get("entries")
@@ -715,6 +1066,14 @@ def validate_panel_import(
                 f"`entries[{idx}].style` (`{style}`) must be one of: {', '.join(VALID_STYLES)}."
             )
 
+        duration_seconds = _validate_int_range(
+            item.get("duration_seconds", 0),
+            name=f"entries[{idx}].duration_seconds",
+            minimum=0,
+            maximum=MAX_TEMP_DURATION_SECONDS,
+            default=0,
+        )
+
         entries.append(
             RoleEntry(
                 role_id=rid,
@@ -722,6 +1081,7 @@ def validate_panel_import(
                 description=desc,
                 emoji=em,
                 style=style,
+                duration_seconds=duration_seconds,
             )
         )
 
@@ -778,6 +1138,8 @@ def validate_panel_import(
         log_channel_id=None,
         cooldown_seconds=cooldown_seconds,
         exclusive_group=exclusive_group,
+        opens_at=opens_at,
+        closes_at=closes_at,
     )
 
 

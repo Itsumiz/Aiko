@@ -39,7 +39,6 @@ class Reminders(commands.Cog):
             return
         store = get_reminder_store(self.bot)
         for rec in store.get_due():
-            store.delete(rec.id)
             view = build_due_card(rec)
             delivered = False
 
@@ -68,8 +67,12 @@ class Reminders(commands.Cog):
                                 footer=f"Set <t:{rec.created_at}:R>",
                             )
                         )
+                        delivered = True
                     except discord.HTTPException:
                         pass
+
+            if delivered:
+                store.delete(rec.id)
 
     @bridge.bridge_command(
         name="remind",

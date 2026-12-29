@@ -117,6 +117,12 @@ class Starboard(commands.Cog):
     async def on_raw_message_delete(self, payload: discord.RawMessageDeleteEvent):
         get_starboard_store(self.bot).delete_post(payload.message_id)
 
+    async def _starboard_main(self, ctx: bridge.BridgeContext, channel: discord.TextChannel | None = None):
+        if channel is not None:
+            get_starboard_store(self.bot).update_config(ctx.guild.id, channel_id=channel.id)
+            return await ctx.respond(view=ui.ok(f"Starboard channel set to {channel.mention}."))
+        await ctx.respond(view=StarboardSetupView(self.bot, guild_id=ctx.guild.id), ephemeral=True)
+
     @bridge.bridge_group(
         name="starboard",
         aliases=["sb"],
@@ -124,15 +130,18 @@ class Starboard(commands.Cog):
         invoke_without_command=True,
         default_member_permissions=discord.Permissions(manage_guild=True),
     )
-    @bridge.map_to("setup", description="Interactive starboard setup panel.")
     @bridge.bridge_option("channel", discord.TextChannel, description="Quickly set starboard channel", required=False, default=None)
     @bridge.guild_only()
     @bridge.has_permissions(manage_guild=True)
     async def starboard(self, ctx: bridge.BridgeContext, channel: discord.TextChannel | None = None):
-        if channel is not None:
-            get_starboard_store(self.bot).update_config(ctx.guild.id, channel_id=channel.id)
-            return await ctx.respond(view=ui.ok(f"Starboard channel set to {channel.mention}."))
-        await ctx.respond(view=StarboardSetupView(self.bot, guild_id=ctx.guild.id), ephemeral=True)
+        await self._starboard_main(ctx, channel)
+
+    @starboard.command(name="setup", description="Interactive starboard setup panel.")
+    @bridge.bridge_option("channel", discord.TextChannel, description="Quickly set starboard channel", required=False, default=None)
+    @bridge.guild_only()
+    @bridge.has_permissions(manage_guild=True)
+    async def starboard_setup(self, ctx: bridge.BridgeContext, channel: discord.TextChannel | None = None):
+        await self._starboard_main(ctx, channel)
 
     @starboard.command(name="threshold", description="Set how many reactions are needed.")
     @bridge.bridge_option("count", int, description="Reaction threshold (1–25)")

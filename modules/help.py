@@ -8,45 +8,6 @@ from core import emoji, ui
 
 ITEMS_PER_PAGE = 7
 
-FOLDER_EMOJIS: dict[str, str] = {
-    "help": "📖",
-    "info": "⚡",
-    "prefix": "🏷️",
-    "tickets": "🎫",
-    "dev": "🛠️",
-    "mod": "🛡️",
-    "moderation": "🛡️",
-    "fun": "🎲",
-    "music": "🎵",
-    "welcome": "👋",
-    "roles": "🎭",
-    "logs": "📜",
-    "levels": "⭐",
-    "giveaways": "🎉",
-    "utility": "🔧",
-    "tags": "📌",
-    "suggestions": "💡",
-    "starboard": "⭐",
-    "automod": "🛡️",
-    "reminders": "⏰",
-    "tempvc": "🔊",
-    "sticky": "📌",
-    "afk": "⏰",
-    "announce": "📣",
-    "applications": "📝",
-    "audit": "🔍",
-    "boosts": "🚀",
-    "events": "📅",
-    "modplus": "⚖️",
-    "raffles": "🏆",
-    "schedules": "🗓️",
-    "servercfg": "⚙️",
-    "shield": "🛡️",
-    "todo": "✅",
-    "verify": "✔️",
-    "rolemenu": "🎭",
-}
-
 CATEGORY_DESCRIPTIONS: dict[str, str] = {
     "dev": "Owner module reloading and command sync",
     "help": "Command directory and usage lookup",
@@ -298,6 +259,9 @@ def _resolve_query(bot, query: str) -> tuple[str, CategoryMeta | commands.Comman
     if len(parts) == 2:
         parent = bot.get_command(parts[0])
         if isinstance(parent, commands.Group):
+            sub = parent.get_command(parts[1])
+            if sub and not sub.hidden:
+                return ("command", sub)
             mapped, _ = _mapped_subcommand(parent)
             if mapped and mapped.lower() == parts[1]:
                 return ("command", parent)

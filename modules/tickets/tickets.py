@@ -44,15 +44,7 @@ class Tickets(commands.Cog):
         rid = _staff_role_for_ticket(store, ctx.guild.id, topic_name)
         return is_staff(ctx.author, rid)
 
-    @bridge.bridge_group(
-        name="ticket",
-        aliases=["tk", "tickets"],
-        description="Server ticket system.",
-        invoke_without_command=True,
-    )
-    @bridge.map_to("setup", description="Interactive ticket setup panel.")
-    @bridge.guild_only()
-    async def ticket(self, ctx: bridge.BridgeContext):
+    async def _ticket_main(self, ctx: bridge.BridgeContext):
         if not ctx.author.guild_permissions.manage_guild:
             return await ctx.respond(
                 view=ui.err("Missing permissions: `manage_guild`."),
@@ -60,7 +52,22 @@ class Tickets(commands.Cog):
             )
         await ctx.respond(view=TicketSetupView(self.bot, guild_id=ctx.guild.id), ephemeral=True)
 
+    @bridge.bridge_group(
+        name="ticket",
+        aliases=["tk", "tickets"],
+        description="Server ticket system.",
+        invoke_without_command=True,
+    )
+    @bridge.guild_only()
+    async def ticket(self, ctx: bridge.BridgeContext):
+        await self._ticket_main(ctx)
+
     ticket.callback.__help_perm__ = "Manage Server"
+
+    @ticket.command(name="setup", description="Interactive ticket setup panel.")
+    @bridge.guild_only()
+    async def ticket_setup(self, ctx: bridge.BridgeContext):
+        await self._ticket_main(ctx)
 
     @ticket.command(name="panel", aliases=["send"], description="Post an Open Ticket panel in this channel.")
     @bridge.bridge_option("title", str, description="Panel title", required=False, default=None)
@@ -100,6 +107,7 @@ class Tickets(commands.Cog):
         if topic and get_store(self.bot).get_topic(ctx.guild.id, topic) is None:
             reason = f"{topic} {reason}".strip()
             topic = None
+        await ctx.defer(ephemeral=True)
         try:
             channel, _ = await create_ticket_channel(
                 self.bot,

@@ -204,7 +204,7 @@ class Utility(commands.Cog):
         author: discord.User | None = None,
     ):
         # Support prefix reply-to-quote cleanly: reply to any message with `,quote`
-        if not text and ctx.is_prefix and ctx.message and ctx.message.reference:
+        if not text and not ctx.is_app and ctx.message and ctx.message.reference:
             ref = ctx.message.reference.resolved
             if isinstance(ref, discord.Message):
                 return await ctx.respond(
@@ -264,7 +264,7 @@ class Utility(commands.Cog):
         except ValueError as err:
             return await ctx.respond(view=ui.err(str(err)), ephemeral=True)
 
-        show_post = bool(private and not ctx.is_prefix)
+        show_post = bool(private and ctx.is_app)
         await ctx.respond(
             view=_cards.TimestampView(ts, show_post=show_post),
             ephemeral=private,

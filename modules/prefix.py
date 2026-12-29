@@ -103,16 +103,23 @@ class Prefix(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
 
+    async def _prefix_main(self, ctx: bridge.BridgeContext):
+        await ctx.respond(view=PrefixView(self.bot, guild_id=ctx.guild.id))
+
     @bridge.bridge_group(
         name="prefix",
         aliases=["px", "prefixes"],
         description="Manage server prefixes.",
         invoke_without_command=True,
     )
-    @bridge.map_to("list", description="Show server prefixes.")
     @bridge.guild_only()
     async def prefix(self, ctx: bridge.BridgeContext):
-        await ctx.respond(view=PrefixView(self.bot, guild_id=ctx.guild.id))
+        await self._prefix_main(ctx)
+
+    @prefix.command(name="list", description="Show server prefixes.")
+    @bridge.guild_only()
+    async def prefix_list(self, ctx: bridge.BridgeContext):
+        await self._prefix_main(ctx)
 
     @prefix.command(name="add", aliases=["+"], description="Add a prefix for this server.")
     @bridge.bridge_option("value", str, description="Prefix to add")

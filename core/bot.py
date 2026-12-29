@@ -11,6 +11,24 @@ from core.loader import ModuleLoader
 
 parsers.install()
 
+# pycord's bare-group fallback builds a BridgeSlashCommand without a cog, so
+# ctx lands in the callback's `self` slot and the command silently dies.
+# Bind a subcommand's cog so bare invocations dispatch like subcommands.
+from discord.ext.bridge.core import BridgeSlashCommand, BridgeSlashGroup
+
+_original_group_invoke = BridgeSlashGroup._invoke
+
+
+async def _bare_safe_group_invoke(self, ctx):
+    if ctx.interaction.data.get("options"):
+        return await _original_group_invoke(self, ctx)
+    command = BridgeSlashCommand(self.callback)
+    command.cog = next((s.cog for s in self.subcommands if s.cog is not None), None)
+    return await command.invoke(ctx)
+
+
+BridgeSlashGroup._invoke = _bare_safe_group_invoke
+
 
 def _resolve_prefix(bot: "Aiko", message: discord.Message) -> list[str]:
     guild_id = message.guild.id if message.guild else None

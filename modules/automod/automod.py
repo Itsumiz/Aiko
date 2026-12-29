@@ -107,18 +107,12 @@ class AutoMod(commands.Cog):
                 guild_id=guild.id,
                 action=action_name,
                 target_id=member.id,
-                moderator_id=self.bot.user.id,
+                mod_id=self.bot.user.id,
                 reason=full_reason,
-                duration=duration_label,
+                duration=duration_label or None,
+                channel_id=message.channel.id,
             )
-            await dispatch_case_log(
-                self.bot,
-                guild,
-                case,
-                target=member,
-                moderator=guild.me,
-                channel=message.channel if isinstance(message.channel, discord.TextChannel) else None,
-            )
+            await dispatch_case_log(self.bot, guild, case)
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
@@ -142,6 +136,10 @@ class AutoMod(commands.Cog):
         if violation:
             await self._enforce(cfg, message, violation)
 
+    async def _automod_main(self, ctx: bridge.BridgeContext):
+        await ctx.respond(view=AutoModSetupView(self.bot, guild_id=ctx.guild.id), ephemeral=True)
+
+
     @bridge.bridge_group(
         name="automod",
         aliases=["am"],
@@ -149,11 +147,16 @@ class AutoMod(commands.Cog):
         invoke_without_command=True,
         default_member_permissions=discord.Permissions(manage_guild=True),
     )
-    @bridge.map_to("setup", description="Interactive Auto-Mod rule dashboard.")
     @bridge.guild_only()
     @bridge.has_permissions(manage_guild=True)
     async def automod(self, ctx: bridge.BridgeContext):
-        await ctx.respond(view=AutoModSetupView(self.bot, guild_id=ctx.guild.id), ephemeral=True)
+        await self._automod_main(ctx)
+
+    @automod.command(name="setup", description="Interactive Auto-Mod rule dashboard.")
+    @bridge.guild_only()
+    @bridge.has_permissions(manage_guild=True)
+    async def automod_setup(self, ctx: bridge.BridgeContext):
+        await self._automod_main(ctx)
 
 
 def setup(bot):

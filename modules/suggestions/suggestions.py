@@ -49,18 +49,7 @@ class Suggestions(commands.Cog):
         view.track(placeholder)
         await ctx.respond(view=ui.ok(f"Posted suggestion **#{num}** in {ch.mention}."), ephemeral=True)
 
-    @bridge.bridge_group(
-        name="suggestions",
-        aliases=["sug"],
-        description="Configure server suggestions.",
-        invoke_without_command=True,
-        default_member_permissions=discord.Permissions(manage_guild=True),
-    )
-    @bridge.map_to("setup", description="Set the suggestions channel.")
-    @bridge.bridge_option("channel", discord.TextChannel, description="Suggestions channel", required=False, default=None)
-    @bridge.guild_only()
-    @bridge.has_permissions(manage_guild=True)
-    async def suggestions(self, ctx: bridge.BridgeContext, channel: discord.TextChannel | None = None):
+    async def _suggestions_main(self, ctx: bridge.BridgeContext, channel: discord.TextChannel | None = None):
         store = get_suggestion_store(self.bot)
         if channel is None:
             cid = store.get_channel_id(ctx.guild.id)
@@ -71,6 +60,26 @@ class Suggestions(commands.Cog):
             )
         store.set_channel_id(ctx.guild.id, channel.id)
         await ctx.respond(view=ui.ok(f"Suggestions channel set to {channel.mention}."))
+
+    @bridge.bridge_group(
+        name="suggestions",
+        aliases=["sug"],
+        description="Configure server suggestions.",
+        invoke_without_command=True,
+        default_member_permissions=discord.Permissions(manage_guild=True),
+    )
+    @bridge.bridge_option("channel", discord.TextChannel, description="Suggestions channel", required=False, default=None)
+    @bridge.guild_only()
+    @bridge.has_permissions(manage_guild=True)
+    async def suggestions(self, ctx: bridge.BridgeContext, channel: discord.TextChannel | None = None):
+        await self._suggestions_main(ctx, channel)
+
+    @suggestions.command(name="setup", description="Set the suggestions channel.")
+    @bridge.bridge_option("channel", discord.TextChannel, description="Suggestions channel", required=False, default=None)
+    @bridge.guild_only()
+    @bridge.has_permissions(manage_guild=True)
+    async def suggestions_setup(self, ctx: bridge.BridgeContext, channel: discord.TextChannel | None = None):
+        await self._suggestions_main(ctx, channel)
 
     @suggestions.command(name="disable", description="Disable server suggestions.")
     @bridge.guild_only()

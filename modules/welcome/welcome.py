@@ -51,6 +51,12 @@ class Welcome(commands.Cog):
                 except discord.HTTPException:
                     pass
 
+    async def _welcome_main(self, ctx: bridge.BridgeContext, channel: discord.TextChannel | None = None):
+        if channel is not None:
+            get_welcome_store(self.bot).update(ctx.guild.id, welcome_channel_id=channel.id, enabled_welcome=True)
+            return await ctx.respond(view=ui.ok(f"Welcome channel set to {channel.mention}."))
+        await ctx.respond(view=WelcomeSetupView(self.bot, guild_id=ctx.guild.id), ephemeral=True)
+
     @bridge.bridge_group(
         name="welcome",
         aliases=["welc", "autorole"],
@@ -58,15 +64,18 @@ class Welcome(commands.Cog):
         invoke_without_command=True,
         default_member_permissions=discord.Permissions(manage_guild=True),
     )
-    @bridge.map_to("setup", description="Interactive welcome & auto-role setup.")
     @bridge.bridge_option("channel", discord.TextChannel, description="Quickly set welcome channel", required=False, default=None)
     @bridge.guild_only()
     @bridge.has_permissions(manage_guild=True)
     async def welcome(self, ctx: bridge.BridgeContext, channel: discord.TextChannel | None = None):
-        if channel is not None:
-            get_welcome_store(self.bot).update(ctx.guild.id, welcome_channel_id=channel.id, enabled_welcome=True)
-            return await ctx.respond(view=ui.ok(f"Welcome channel set to {channel.mention}."))
-        await ctx.respond(view=WelcomeSetupView(self.bot, guild_id=ctx.guild.id), ephemeral=True)
+        await self._welcome_main(ctx, channel)
+
+    @welcome.command(name="setup", description="Interactive welcome & auto-role setup.")
+    @bridge.bridge_option("channel", discord.TextChannel, description="Quickly set welcome channel", required=False, default=None)
+    @bridge.guild_only()
+    @bridge.has_permissions(manage_guild=True)
+    async def welcome_setup(self, ctx: bridge.BridgeContext, channel: discord.TextChannel | None = None):
+        await self._welcome_main(ctx, channel)
 
     @welcome.command(name="test", description="Preview the welcome card.")
     @bridge.guild_only()

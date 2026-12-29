@@ -38,16 +38,7 @@ class Giveaways(commands.Cog):
         for rec in get_giveaway_store(self.bot).get_due():
             await finalize_giveaway(self.bot, rec.message_id, announce=True)
 
-    @bridge.bridge_group(
-        name="giveaway",
-        aliases=["gw", "g"],
-        description="Host and manage server giveaways.",
-        invoke_without_command=True,
-        default_member_permissions=discord.Permissions(manage_guild=True),
-    )
-    @bridge.map_to("list", description="List active giveaways.")
-    @bridge.guild_only()
-    async def giveaway(self, ctx: bridge.BridgeContext):
+    async def _giveaway_main(self, ctx: bridge.BridgeContext):
         active = get_giveaway_store(self.bot).list_active(ctx.guild.id)
         if not active:
             return await ctx.respond(
@@ -62,6 +53,22 @@ class Giveaways(commands.Cog):
             view=ui.card(f"{emoji.get('giveaways')} Active Giveaways ({len(active)})", "\n".join(lines)),
             ephemeral=True,
         )
+
+    @bridge.bridge_group(
+        name="giveaway",
+        aliases=["gw", "g"],
+        description="Host and manage server giveaways.",
+        invoke_without_command=True,
+        default_member_permissions=discord.Permissions(manage_guild=True),
+    )
+    @bridge.guild_only()
+    async def giveaway(self, ctx: bridge.BridgeContext):
+        await self._giveaway_main(ctx)
+
+    @giveaway.command(name="list", description="List active giveaways.")
+    @bridge.guild_only()
+    async def giveaway_list(self, ctx: bridge.BridgeContext):
+        await self._giveaway_main(ctx)
 
     @giveaway.command(name="start", aliases=["create", "new"], description="Start a new giveaway.")
     @bridge.bridge_option("duration", str, description="Duration (e.g. 10m, 2h30m, 3d)")
@@ -86,6 +93,7 @@ class Giveaways(commands.Cog):
             return await ctx.respond(view=ui.err("Winners must be between `1` and `20`."), ephemeral=True)
 
         ends_at = int((datetime.now(UTC) + delta).timestamp())
+        await ctx.defer(ephemeral=True)
         placeholder = await ctx.channel.send(view=ui.notice("Starting giveaway..."))
         get_giveaway_store(self.bot).create(
             message_id=placeholder.id,
@@ -130,6 +138,8 @@ class Giveaways(commands.Cog):
         rec = get_giveaway_store(self.bot).get(mid)
         if not rec or rec.guild_id != ctx.guild.id:
             return await ctx.respond(view=ui.err("Giveaway not found in this server."), ephemeral=True)
+        if not rec.ended:
+            return await ctx.respond(view=ui.warn("That giveaway hasn't ended yet."), ephemeral=True)
 
         await ctx.defer(ephemeral=True)
         _, winners = await finalize_giveaway(self.bot, mid, announce=True, reroll=True)

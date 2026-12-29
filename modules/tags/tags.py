@@ -108,23 +108,7 @@ class Tags(commands.Cog):
 
     # --- Hybrid /tag command group ---
 
-    @bridge.bridge_group(
-        name="tag",
-        aliases=["t", "tags"],
-        description="Browse, send, create, and edit server tags.",
-        invoke_without_command=True,
-    )
-    @bridge.map_to("get", description="Send a tag or browse all tags.")
-    @bridge.bridge_option(
-        "name",
-        str,
-        description="Tag name to send (leave empty to browse)",
-        required=False,
-        default=None,
-        autocomplete=_autocomplete_tags,
-    )
-    @bridge.guild_only()
-    async def tag(self, ctx: bridge.BridgeContext, name: str | None = None):
+    async def _tag_main(self, ctx: bridge.BridgeContext, name: str | None = None):
         if not name:
             return await ctx.respond(
                 view=TagBrowserView(
@@ -143,6 +127,37 @@ class Tags(commands.Cog):
             await self._send_tag(found, channel=ctx.channel, slash_ctx=ctx)
         else:
             await self._send_tag(found, channel=ctx.channel, trigger_message=ctx.message)
+
+    @bridge.bridge_group(
+        name="tag",
+        aliases=["t", "tags"],
+        description="Browse, send, create, and edit server tags.",
+        invoke_without_command=True,
+    )
+    @bridge.bridge_option(
+        "name",
+        str,
+        description="Tag name to send (leave empty to browse)",
+        required=False,
+        default=None,
+        autocomplete=_autocomplete_tags,
+    )
+    @bridge.guild_only()
+    async def tag(self, ctx: bridge.BridgeContext, name: str | None = None):
+        await self._tag_main(ctx, name)
+
+    @tag.command(name="get", description="Send a tag or browse all tags.")
+    @bridge.bridge_option(
+        "name",
+        str,
+        description="Tag name to send (leave empty to browse)",
+        required=False,
+        default=None,
+        autocomplete=_autocomplete_tags,
+    )
+    @bridge.guild_only()
+    async def tag_get(self, ctx: bridge.BridgeContext, name: str | None = None):
+        await self._tag_main(ctx, name)
 
     @tag.command(name="list", aliases=["ls", "browse"], description="Browse all tags in this server.")
     @bridge.guild_only()

@@ -163,13 +163,21 @@ class ModulesView(ui.PersistentView):
         if not await self._check_owner(interaction):
             return
         await interaction.response.defer()
-        await self.bot.sync_commands()
+        check_guilds = (
+            [interaction.guild_id]
+            if (interaction.guild_id and not self.bot.debug_guilds)
+            else []
+        )
+        await self.bot.sync_commands(check_guilds=check_guilds)
         await self.renew(interaction, page_index=self._current_page(interaction), status="commands synced")
 
 
 class Dev(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
+
+    async def _module_main(self, ctx: bridge.BridgeContext):
+        await ctx.respond(view=ModulesView(self.bot, page_index=0), ephemeral=True)
 
     @bridge.bridge_group(
         name="module",
@@ -178,10 +186,14 @@ class Dev(commands.Cog):
         invoke_without_command=True,
         default_member_permissions=discord.Permissions(administrator=True),
     )
-    @bridge.map_to("list", description="List all modules.")
     @commands.is_owner()
     async def module(self, ctx: bridge.BridgeContext):
-        await ctx.respond(view=ModulesView(self.bot, page_index=0), ephemeral=True)
+        await self._module_main(ctx)
+
+    @module.command(name="list", description="List all modules.")
+    @commands.is_owner()
+    async def module_list(self, ctx: bridge.BridgeContext):
+        await self._module_main(ctx)
 
     @module.command(aliases=["l"], description="Load a module.")
     @bridge.bridge_option("name", str, description="Module name", autocomplete=_unloaded_modules)

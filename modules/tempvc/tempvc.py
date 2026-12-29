@@ -128,15 +128,7 @@ class TempVC(commands.Cog):
                 except discord.HTTPException:
                     pass
 
-    @bridge.bridge_group(
-        name="tempvc",
-        aliases=["jtc", "vc"],
-        description="Join-to-Create temporary voice channels and live VC controls.",
-        invoke_without_command=True,
-    )
-    @bridge.map_to("setup", description="Interactive Temp VC setup panel.")
-    @bridge.guild_only()
-    async def tempvc(self, ctx: bridge.BridgeContext):
+    async def _tempvc_main(self, ctx: bridge.BridgeContext):
         if not ctx.author.guild_permissions.manage_guild:
             return await ctx.respond(
                 view=ui.err("Missing permissions: `manage_guild`."),
@@ -144,7 +136,22 @@ class TempVC(commands.Cog):
             )
         await ctx.respond(view=TempVCSetupView(self.bot, guild_id=ctx.guild.id), ephemeral=True)
 
+    @bridge.bridge_group(
+        name="tempvc",
+        aliases=["jtc", "vc"],
+        description="Join-to-Create temporary voice channels and live VC controls.",
+        invoke_without_command=True,
+    )
+    @bridge.guild_only()
+    async def tempvc(self, ctx: bridge.BridgeContext):
+        await self._tempvc_main(ctx)
+
     tempvc.callback.__help_perm__ = "Manage Server"
+
+    @tempvc.command(name="setup", description="Interactive Temp VC setup panel.")
+    @bridge.guild_only()
+    async def tempvc_setup(self, ctx: bridge.BridgeContext):
+        await self._tempvc_main(ctx)
 
     @tempvc.command(name="panel", description="Re-post the control panel in your current Temp VC.")
     @bridge.guild_only()
@@ -156,6 +163,7 @@ class TempVC(commands.Cog):
                 ephemeral=True,
             )
         vc, _ = res
+        await ctx.defer(ephemeral=True)
         view = TempVCControlView(self.bot, channel_id=vc.id, guild_id=ctx.guild.id)
         msg = await vc.send(view=view)
         view.track(msg)

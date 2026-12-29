@@ -31,6 +31,20 @@ FOLDER_EMOJIS: dict[str, str] = {
     "reminders": "⏰",
     "tempvc": "🔊",
     "sticky": "📌",
+    "afk": "⏰",
+    "announce": "📣",
+    "applications": "📝",
+    "audit": "🔍",
+    "boosts": "🚀",
+    "events": "📅",
+    "modplus": "⚖️",
+    "raffles": "🏆",
+    "schedules": "🗓️",
+    "servercfg": "⚙️",
+    "shield": "🛡️",
+    "todo": "✅",
+    "verify": "✔️",
+    "rolemenu": "🎭",
 }
 
 CATEGORY_DESCRIPTIONS: dict[str, str] = {
@@ -52,6 +66,20 @@ CATEGORY_DESCRIPTIONS: dict[str, str] = {
     "reminders": "Personal timed reminders delivered via DM",
     "tempvc": "Join-to-create temporary voice channels with live controls",
     "sticky": "Channel sticky notices that stay at the bottom of chat",
+    "afk": "Away status with missed-mention recap on return",
+    "announce": "Announcement composer with presets and media",
+    "applications": "Application forms with staff review",
+    "audit": "Audit attribution and invite tracking",
+    "boosts": "Server boost announcements and booster roles",
+    "events": "Events with RSVP tracking",
+    "modplus": "Member dossier, temp-bans, and unified mod timeline",
+    "raffles": "Raffles with timed draws and rerolls",
+    "schedules": "Scheduled recurring announcements",
+    "servercfg": "Per-server module toggles and settings",
+    "shield": "Raid and content shield protection",
+    "todo": "Personal todo lists with pins",
+    "verify": "Member verification gate and panels",
+    "rolemenu": "Self-role button and dropdown panels",
 }
 
 PERM_LABELS: dict[str, str] = {

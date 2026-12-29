@@ -8,31 +8,6 @@ from core import emoji, ui
 
 ITEMS_PER_PAGE = 7
 
-FOLDER_EMOJIS: dict[str, str] = {
-    "help": "📖",
-    "info": "⚡",
-    "prefix": "🏷️",
-    "tickets": "🎫",
-    "dev": "🛠️",
-    "mod": "🛡️",
-    "moderation": "🛡️",
-    "fun": "🎲",
-    "music": "🎵",
-    "welcome": "👋",
-    "roles": "🎭",
-    "logs": "📜",
-    "levels": "⭐",
-    "giveaways": "🎉",
-    "utility": "🔧",
-    "tags": "📌",
-    "suggestions": "💡",
-    "starboard": "⭐",
-    "automod": "🛡️",
-    "reminders": "⏰",
-    "tempvc": "🔊",
-    "sticky": "📌",
-}
-
 CATEGORY_DESCRIPTIONS: dict[str, str] = {
     "dev": "Owner module reloading and command sync",
     "help": "Command directory and usage lookup",

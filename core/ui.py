@@ -110,8 +110,19 @@ async def restore_views(bot) -> int:
         saved_state: dict,
     ) -> int:
         cls = _REGISTRY.get(view_key)
+        if cls is None:
+            bot.db.untrack_view(message_id)
+            return 0
         channel = bot.get_channel(channel_id)
-        if cls is None or not isinstance(
+        if channel is None:
+            try:
+                channel = await bot.fetch_channel(channel_id)
+            except discord.NotFound:
+                bot.db.untrack_view(message_id)
+                return 0
+            except discord.HTTPException:
+                return 0
+        if not isinstance(
             channel, (discord.TextChannel, discord.VoiceChannel, discord.Thread)
         ):
             bot.db.untrack_view(message_id)

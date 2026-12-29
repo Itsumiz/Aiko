@@ -700,7 +700,7 @@ class TicketPanelView(ui.PersistentView):
         await interaction.response.send_modal(OpenTicketModal(self.bot, interaction.guild_id))
         msg = interaction.message
         if msg and not self.bot.db.is_view_tracked(msg.id):
-            fresh = TicketPanelView(self.bot)
+            fresh = TicketPanelView(self.bot, **self.state)
             fresh.track(msg)
             try:
                 await msg.edit(view=fresh)

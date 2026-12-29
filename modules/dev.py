@@ -163,7 +163,12 @@ class ModulesView(ui.PersistentView):
         if not await self._check_owner(interaction):
             return
         await interaction.response.defer()
-        await self.bot.sync_commands()
+        check_guilds = (
+            [interaction.guild_id]
+            if (interaction.guild_id and not self.bot.debug_guilds)
+            else []
+        )
+        await self.bot.sync_commands(check_guilds=check_guilds)
         await self.renew(interaction, page_index=self._current_page(interaction), status="commands synced")
 
 

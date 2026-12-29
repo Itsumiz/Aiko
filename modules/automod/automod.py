@@ -107,18 +107,12 @@ class AutoMod(commands.Cog):
                 guild_id=guild.id,
                 action=action_name,
                 target_id=member.id,
-                moderator_id=self.bot.user.id,
+                mod_id=self.bot.user.id,
                 reason=full_reason,
-                duration=duration_label,
+                duration=duration_label or None,
+                channel_id=message.channel.id,
             )
-            await dispatch_case_log(
-                self.bot,
-                guild,
-                case,
-                target=member,
-                moderator=guild.me,
-                channel=message.channel if isinstance(message.channel, discord.TextChannel) else None,
-            )
+            await dispatch_case_log(self.bot, guild, case)
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):

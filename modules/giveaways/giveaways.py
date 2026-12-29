@@ -138,6 +138,8 @@ class Giveaways(commands.Cog):
         rec = get_giveaway_store(self.bot).get(mid)
         if not rec or rec.guild_id != ctx.guild.id:
             return await ctx.respond(view=ui.err("Giveaway not found in this server."), ephemeral=True)
+        if not rec.ended:
+            return await ctx.respond(view=ui.warn("That giveaway hasn't ended yet."), ephemeral=True)
 
         await ctx.defer(ephemeral=True)
         _, winners = await finalize_giveaway(self.bot, mid, announce=True, reroll=True)

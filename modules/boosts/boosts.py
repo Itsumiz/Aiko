@@ -41,18 +41,25 @@ class Boosts(commands.Cog):
                     except discord.HTTPException:
                         pass
 
+    async def _boosts_main(self, ctx: bridge.BridgeContext):
+        if not ctx.author.guild_permissions.manage_guild:
+            return await ctx.respond(view=ui.err("Missing permissions: `manage_guild`."), ephemeral=True)
+        await ctx.respond(view=BoostSetupView(self.bot, guild_id=ctx.guild.id), ephemeral=True)
+
     @bridge.bridge_group(
         name="boosts",
         aliases=["boost", "booster"],
         description="Server boost thank-you cards and custom booster roles.",
         invoke_without_command=True,
     )
-    @bridge.map_to("setup", description="Interactive booster perks setup dashboard.")
     @bridge.guild_only()
     async def boosts(self, ctx: bridge.BridgeContext):
-        if not ctx.author.guild_permissions.manage_guild:
-            return await ctx.respond(view=ui.err("Missing permissions: `manage_guild`."), ephemeral=True)
-        await ctx.respond(view=BoostSetupView(self.bot, guild_id=ctx.guild.id), ephemeral=True)
+        await self._boosts_main(ctx)
+
+    @boosts.command(name="setup", description="Interactive booster perks setup dashboard.")
+    @bridge.guild_only()
+    async def boosts_setup(self, ctx: bridge.BridgeContext):
+        await self._boosts_main(ctx)
 
     boosts.callback.__help_perm__ = "Manage Server"
 

@@ -65,17 +65,24 @@ class Events(commands.Cog):
             except discord.HTTPException:
                 pass
 
+    async def _event_main(self, ctx: bridge.BridgeContext):
+        upcoming = get_event_store(self.bot).list_upcoming(ctx.guild.id)
+        await ctx.respond(view=build_events_list_view(ctx.guild, upcoming), ephemeral=True)
+
     @bridge.bridge_group(
         name="event",
         aliases=["events", "rsvp"],
         description="Create and manage interactive Components V2 RSVP events.",
         invoke_without_command=True,
     )
-    @bridge.map_to("list", description="List upcoming server events.")
     @bridge.guild_only()
     async def event(self, ctx: bridge.BridgeContext):
-        upcoming = get_event_store(self.bot).list_upcoming(ctx.guild.id)
-        await ctx.respond(view=build_events_list_view(ctx.guild, upcoming), ephemeral=True)
+        await self._event_main(ctx)
+
+    @event.command(name="list", description="List upcoming server events.")
+    @bridge.guild_only()
+    async def event_list(self, ctx: bridge.BridgeContext):
+        await self._event_main(ctx)
 
     @event.command(name="create", aliases=["new", "host"], description="Open the interactive event builder modal.")
     @bridge.bridge_option(

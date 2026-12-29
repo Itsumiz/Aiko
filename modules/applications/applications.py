@@ -36,6 +36,9 @@ class Applications(commands.Cog):
 
         await ctx.respond(view=AppApplyPanelView(self.bot, guild_id=ctx.guild.id), ephemeral=True)
 
+    async def _applications_main(self, ctx: bridge.BridgeContext):
+        await ctx.respond(view=AppSetupView(self.bot, guild_id=ctx.guild.id), ephemeral=True)
+
     @bridge.bridge_group(
         name="applications",
         aliases=["apps", "forms"],
@@ -43,11 +46,16 @@ class Applications(commands.Cog):
         invoke_without_command=True,
         default_member_permissions=discord.Permissions(manage_guild=True),
     )
-    @bridge.map_to("setup", description="Interactive Applications Studio.")
     @bridge.guild_only()
     @bridge.has_permissions(manage_guild=True)
     async def applications(self, ctx: bridge.BridgeContext):
-        await ctx.respond(view=AppSetupView(self.bot, guild_id=ctx.guild.id), ephemeral=True)
+        await self._applications_main(ctx)
+
+    @applications.command(name="setup", description="Interactive Applications Studio.")
+    @bridge.guild_only()
+    @bridge.has_permissions(manage_guild=True)
+    async def applications_setup(self, ctx: bridge.BridgeContext):
+        await self._applications_main(ctx)
 
     @applications.command(name="panel", description="Post a persistent application panel in a channel.")
     @bridge.bridge_option("channel", discord.TextChannel, description="Channel to post in", required=False, default=None)

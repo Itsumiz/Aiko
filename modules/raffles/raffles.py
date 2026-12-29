@@ -38,16 +38,7 @@ class Raffles(commands.Cog):
         for rec in get_raffle_store(self.bot).get_due():
             await finalize_raffle(self.bot, rec.message_id, announce=True)
 
-    @bridge.bridge_group(
-        name="raffle",
-        aliases=["drop", "gwplus"],
-        description="Host gated giveaways with role/age requirements and bonus entries.",
-        invoke_without_command=True,
-        default_member_permissions=discord.Permissions(manage_guild=True),
-    )
-    @bridge.map_to("list", description="List active raffles.")
-    @bridge.guild_only()
-    async def raffle(self, ctx: bridge.BridgeContext):
+    async def _raffle_main(self, ctx: bridge.BridgeContext):
         active = get_raffle_store(self.bot).list_active(ctx.guild.id)
         if not active:
             return await ctx.respond(
@@ -67,6 +58,22 @@ class Raffles(commands.Cog):
                 )
             )
         await ctx.respond(view=discord.ui.DesignerView(discord.ui.Container(*items, color=ui.ACCENT)), ephemeral=True)
+
+    @bridge.bridge_group(
+        name="raffle",
+        aliases=["drop", "gwplus"],
+        description="Host gated giveaways with role/age requirements and bonus entries.",
+        invoke_without_command=True,
+        default_member_permissions=discord.Permissions(manage_guild=True),
+    )
+    @bridge.guild_only()
+    async def raffle(self, ctx: bridge.BridgeContext):
+        await self._raffle_main(ctx)
+
+    @raffle.command(name="list", description="List active raffles.")
+    @bridge.guild_only()
+    async def raffle_list(self, ctx: bridge.BridgeContext):
+        await self._raffle_main(ctx)
 
     @raffle.command(name="start", aliases=["create", "new"], description="Start a gated/weighted giveaway.")
     @bridge.bridge_option("duration", str, description="Duration (e.g. 30m, 2h, 3d)")

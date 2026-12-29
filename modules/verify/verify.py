@@ -13,6 +13,9 @@ class Verify(commands.Cog):
         self.bot = bot
         get_verify_store(bot)
 
+    async def _verify_main(self, ctx: bridge.BridgeContext):
+        await ctx.respond(view=VerifySetupView(self.bot, guild_id=ctx.guild.id), ephemeral=True)
+
     @bridge.bridge_group(
         name="verify",
         aliases=["verification", "gate"],
@@ -20,11 +23,16 @@ class Verify(commands.Cog):
         invoke_without_command=True,
         default_member_permissions=discord.Permissions(manage_guild=True),
     )
-    @bridge.map_to("setup", description="Interactive verification gate setup.")
     @bridge.guild_only()
     @bridge.has_permissions(manage_guild=True)
     async def verify(self, ctx: bridge.BridgeContext):
-        await ctx.respond(view=VerifySetupView(self.bot, guild_id=ctx.guild.id), ephemeral=True)
+        await self._verify_main(ctx)
+
+    @verify.command(name="setup", description="Interactive verification gate setup.")
+    @bridge.guild_only()
+    @bridge.has_permissions(manage_guild=True)
+    async def verify_setup(self, ctx: bridge.BridgeContext):
+        await self._verify_main(ctx)
 
     @verify.command(name="panel", description="Post the persistent verification gate panel.")
     @bridge.bridge_option("channel", discord.TextChannel, description="Channel to post in", required=False, default=None)

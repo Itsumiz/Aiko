@@ -43,6 +43,9 @@ class Schedules(commands.Cog):
                 except discord.HTTPException:
                     pass
 
+    async def _schedule_main(self, ctx: bridge.BridgeContext):
+        await ctx.respond(view=ScheduleDashboardView(self.bot, guild_id=ctx.guild.id), ephemeral=True)
+
     @bridge.bridge_group(
         name="schedule",
         aliases=["sched", "autopost"],
@@ -50,11 +53,16 @@ class Schedules(commands.Cog):
         invoke_without_command=True,
         default_member_permissions=discord.Permissions(manage_guild=True),
     )
-    @bridge.map_to("list", description="Interactive scheduled announcements dashboard.")
     @bridge.guild_only()
     @bridge.has_permissions(manage_guild=True)
     async def schedule(self, ctx: bridge.BridgeContext):
-        await ctx.respond(view=ScheduleDashboardView(self.bot, guild_id=ctx.guild.id), ephemeral=True)
+        await self._schedule_main(ctx)
+
+    @schedule.command(name="list", description="Interactive scheduled announcements dashboard.")
+    @bridge.guild_only()
+    @bridge.has_permissions(manage_guild=True)
+    async def schedule_list(self, ctx: bridge.BridgeContext):
+        await self._schedule_main(ctx)
 
     @schedule.command(name="create", aliases=["new", "add"], description="Create a scheduled post via interactive modal.")
     @bridge.bridge_option("channel", discord.TextChannel, description="Channel to post into", required=False, default=None)

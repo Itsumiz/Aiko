@@ -145,6 +145,13 @@ class ModPlus(commands.Cog):
             )
         )
 
+    async def _note_main(self, ctx: bridge.BridgeContext, user: discord.User):
+        target = ctx.guild.get_member(user.id) or user
+        await ctx.respond(
+            view=HistoryDossierView(self.bot, guild_id=ctx.guild.id, target=target, viewer_id=ctx.author.id, tab="notes"),
+            ephemeral=True,
+        )
+
     @bridge.bridge_group(
         name="note",
         aliases=["notes", "modnote"],
@@ -152,16 +159,18 @@ class ModPlus(commands.Cog):
         invoke_without_command=True,
         default_member_permissions=discord.Permissions(moderate_members=True),
     )
-    @bridge.map_to("list", description="View private mod notes for a user.")
     @bridge.bridge_option("user", discord.User, description="Member or user to view notes for")
     @bridge.guild_only()
     @bridge.has_permissions(moderate_members=True)
     async def note(self, ctx: bridge.BridgeContext, user: discord.User):
-        target = ctx.guild.get_member(user.id) or user
-        await ctx.respond(
-            view=HistoryDossierView(self.bot, guild_id=ctx.guild.id, target=target, viewer_id=ctx.author.id, tab="notes"),
-            ephemeral=True,
-        )
+        await self._note_main(ctx, user)
+
+    @note.command(name="list", description="View private mod notes for a user.")
+    @bridge.bridge_option("user", discord.User, description="Member or user to view notes for")
+    @bridge.guild_only()
+    @bridge.has_permissions(moderate_members=True)
+    async def note_list(self, ctx: bridge.BridgeContext, user: discord.User):
+        await self._note_main(ctx, user)
 
     @note.command(name="add", description="Add a private moderator note to a user.")
     @bridge.bridge_option("user", discord.User, description="Target user")

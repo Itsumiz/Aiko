@@ -62,6 +62,12 @@ class ServerCfg(commands.Cog):
             ephemeral=True,
         )
 
+    async def _backup_main(self, ctx: bridge.BridgeContext):
+        await ctx.respond(
+            view=BackupPanelView(self.bot, guild_id=ctx.guild.id, owner_id=ctx.author.id),
+            ephemeral=True,
+        )
+
     @bridge.bridge_group(
         name="backup",
         aliases=["configbackup"],
@@ -69,15 +75,16 @@ class ServerCfg(commands.Cog):
         invoke_without_command=True,
         default_member_permissions=discord.Permissions(administrator=True),
     )
-    @bridge.map_to("panel", description="Interactive backup & restore panel.")
     @bridge.guild_only()
     @bridge.has_permissions(administrator=True)
     async def backup(self, ctx: bridge.BridgeContext):
-        await ctx.respond(
-            view=BackupPanelView(self.bot, guild_id=ctx.guild.id, owner_id=ctx.author.id),
-            ephemeral=True,
-        )
+        await self._backup_main(ctx)
 
+    @backup.command(name="panel", description="Interactive backup & restore panel.")
+    @bridge.guild_only()
+    @bridge.has_permissions(administrator=True)
+    async def backup_panel(self, ctx: bridge.BridgeContext):
+        await self._backup_main(ctx)
 
 def setup(bot):
     bot.add_cog(ServerCfg(bot))

@@ -185,6 +185,9 @@ class Audit(commands.Cog):
         except discord.HTTPException:
             pass
 
+    async def _audit_main(self, ctx: bridge.BridgeContext):
+        await ctx.respond(view=AuditSetupView(self.bot, guild_id=ctx.guild.id), ephemeral=True)
+
     @bridge.bridge_group(
         name="audit",
         aliases=["invites", "invitetrack"],
@@ -192,11 +195,16 @@ class Audit(commands.Cog):
         invoke_without_command=True,
         default_member_permissions=discord.Permissions(manage_guild=True),
     )
-    @bridge.map_to("setup", description="Interactive audit & invite tracker dashboard.")
     @bridge.guild_only()
     @bridge.has_permissions(manage_guild=True)
     async def audit(self, ctx: bridge.BridgeContext):
-        await ctx.respond(view=AuditSetupView(self.bot, guild_id=ctx.guild.id), ephemeral=True)
+        await self._audit_main(ctx)
+
+    @audit.command(name="setup", description="Interactive audit & invite tracker dashboard.")
+    @bridge.guild_only()
+    @bridge.has_permissions(manage_guild=True)
+    async def audit_setup(self, ctx: bridge.BridgeContext):
+        await self._audit_main(ctx)
 
     @audit.command(name="invites", aliases=["top", "lb"], description="Show the top tracked inviters in this server.")
     @bridge.guild_only()

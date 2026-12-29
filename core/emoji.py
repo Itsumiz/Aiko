@@ -78,6 +78,13 @@ FALLBACKS: dict[str, str] = {
     "todo": "[TODO]",
     "verify": "[VERIFY]",
     "rolemenu": "[ROLES]",
+    "embed": "[EMBED]",
+    "undo": "[UNDO]",
+    "up": "▲",
+    "down": "▼",
+    "copy": "[COPY]",
+    "export": "[EXPORT]",
+    "import": "[IMPORT]",
     "upvote": "+",
     "downvote": "-",
     "trophy": "[WIN]",
@@ -176,6 +183,13 @@ _ALIASES: dict[str, tuple[str, ...]] = {
     "todo": ("list", "circlecheck"),
     "verify": ("circlecheck", "shield", "keyround"),
     "rolemenu": ("layoutgrid", "keyround", "users"),
+    "embed": ("squarepen", "layoutgrid", "filetext", "sparkles"),
+    "undo": ("undo2", "refreshcw"),
+    "up": ("arrowup",),
+    "down": ("arrowdown",),
+    "copy": ("copy", "filetext"),
+    "export": ("download", "filetext"),
+    "import": ("upload", "filetext"),
 }
 
 _app_cache: dict[str, discord.AppEmoji] = {}

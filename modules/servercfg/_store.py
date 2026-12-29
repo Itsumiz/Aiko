@@ -18,6 +18,7 @@ GUILD_CONFIG_TABLES: tuple[str, ...] = (
     "boost_config",
     "audit_config",
     "announce_templates",
+    "embed_templates",
     "guild_disabled_cogs",
 )
 

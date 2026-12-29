@@ -15,7 +15,7 @@ class Announce(commands.Cog):
 
     @bridge.bridge_command(
         name="announce",
-        aliases=["card", "builder", "embed"],
+        aliases=["card"],
         description="Open the live-preview Components V2 announcement card studio.",
         default_member_permissions=discord.Permissions(manage_messages=True),
     )

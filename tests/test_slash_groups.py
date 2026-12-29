@@ -41,6 +41,7 @@ GROUPS = [
     ("AutoMod", "automod", "setup"),
     ("RoleStudio", "roles", "studio"),
     ("Verify", "verify", "setup"),
+    ("EmbedBuilder", "embed", "create"),
 ]
 
 
@@ -182,6 +183,28 @@ class SlashGroupTests(unittest.TestCase):
         async def run():
             ctx, calls = _make_ctx(self.bot, {})
             await self._group("RoleStudio", "roles").slash_variant._invoke(ctx)
+            return calls
+
+        calls = asyncio.run(run())
+        self.assertEqual(len(calls), 1)
+
+    def test_embed_create_slash_dispatch(self):
+        async def run():
+            ctx, calls = _make_ctx(
+                self.bot,
+                {"options": [{"name": "create", "type": 1, "options": []}]},
+            )
+            await self._group("EmbedBuilder", "embed").slash_variant._invoke(ctx)
+            return calls
+
+        calls = asyncio.run(run())
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(calls[0][1].get("ephemeral"))
+
+    def test_embed_bare_group_dispatch(self):
+        async def run():
+            ctx, calls = _make_ctx(self.bot, {})
+            await self._group("EmbedBuilder", "embed").slash_variant._invoke(ctx)
             return calls
 
         calls = asyncio.run(run())

@@ -41,6 +41,7 @@ CATEGORY_DESCRIPTIONS: dict[str, str] = {
     "todo": "Personal todo lists with pins",
     "verify": "Member verification gate and panels",
     "rolemenu": "Self-role button and dropdown panels",
+    "embed": "Guided embed & Components V2 panel studio with templates, variables, and JSON import/export",
 }
 
 PERM_LABELS: dict[str, str] = {

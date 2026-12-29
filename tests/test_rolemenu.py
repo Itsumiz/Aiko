@@ -309,6 +309,16 @@ class RoleMenuTests(unittest.TestCase):
                             discord.ui.DesignerView.MAX_ITEMS,
                             f"Studio layout={layout} tab={tab} exceeded 40 ({studio_nodes})",
                         )
+                        # Regression (live 400): select defaults must not exceed max_values
+                        for node in _walk_components(studio.to_components()):
+                            opts = node.get("options") or []
+                            defaults = sum(1 for o in opts if o.get("default"))
+                            if defaults:
+                                self.assertLessEqual(
+                                    defaults,
+                                    node.get("max_values", 1),
+                                    f"Studio tab={tab}: {defaults} defaults > max_values",
+                                )
                         # Studio shows panel stats in deck header
                         studio_text = _extract_text(studio)
                         self.assertIn("12", studio_text)

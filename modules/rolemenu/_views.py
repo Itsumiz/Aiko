@@ -2242,6 +2242,8 @@ class RoleStudioView(discord.ui.DesignerView):
 
             layout_sel = discord.ui.Select(
                 placeholder="Layout & Mode...",
+                min_values=1,
+                max_values=2,
                 options=[
                     discord.SelectOption(
                         label=f"Layout: {lbl}",
@@ -2515,13 +2517,19 @@ class RoleStudioView(discord.ui.DesignerView):
         vals = interaction.data.get("values", []) if interaction.data else []
         if not vals:
             return
-        kind, val = vals[0].split(":", 1)
-        if kind == "layout":
-            self.panel.layout = val
-            await self.refresh(interaction, status=f"Switched layout to `{LAYOUT_META[val][0]}`.")
-        elif kind == "mode":
-            self.panel.mode = val
-            await self.refresh(interaction, status=f"Switched mode to `{MODE_META[val][0]}`.")
+        changed = []
+        for raw in vals:
+            kind, val = raw.split(":", 1)
+            if kind == "layout" and val in LAYOUT_META and self.panel.layout != val:
+                self.panel.layout = val
+                changed.append(f"layout `{LAYOUT_META[val][0]}`")
+            elif kind == "mode" and val in MODE_META and self.panel.mode != val:
+                self.panel.mode = val
+                changed.append(f"mode `{MODE_META[val][0]}`")
+        await self.refresh(
+            interaction,
+            status=f"Switched {' and '.join(changed)}." if changed else "Layout & mode unchanged.",
+        )
 
     async def _on_design(self, interaction: discord.Interaction) -> None:
         await interaction.response.send_modal(DesignModal(self))

@@ -665,6 +665,43 @@ class EmbedBuilderTests(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_classic_studio_near_max_draft_stays_under_combined_embed_limit(self):
+        async def _run():
+            # Regression: near-max classic draft + studio status embed broke
+            # Discord's 6,000-char combined limit and 400'd on open.
+            def embed_chars(embed):
+                total = len(embed.title or "") + len(embed.description or "")
+                total += len(embed.author.name or "") if embed.author else 0
+                total += len(embed.footer.text or "") if embed.footer else 0
+                return total + sum(len(f.name or "") + len(f.value or "") for f in embed.fields)
+
+            store = EmbedStore(self.conn)
+            sessions = StudioSessionStore()
+            bot = SimpleNamespace(_embed_store=store, _embed_sessions=sessions)
+            user = SimpleNamespace(id=7, mention="<@7>", display_name="Kaity", name="kaity")
+            guild = SimpleNamespace(id=1, name="Guild", member_count=42)
+            channel = SimpleNamespace(id=10, mention="<#10>", name="general")
+
+            for desc_len in (3500, 3900, 3950):
+                draft = EmbedDraft(
+                    title="Big",
+                    description="D" * desc_len,
+                    fields=[EmbedField("F1", "V" * 1000), EmbedField("F2", "W" * 1000)],
+                    footer_text="Bottom note",
+                    render_mode="classic",
+                )
+                self.assertEqual(validate_embed_draft(draft), [])
+                sess = sessions.create(guild_id=1, owner_id=7, channel_id=10, draft=draft)
+                sess.status_note = "Loaded a very large saved embed."
+                resp = build_studio_response(bot, sess, user=user, guild=guild, channel=channel)
+                total = sum(embed_chars(e) for e in resp["embeds"])
+                self.assertLessEqual(total, MAX_TOTAL_EMBED_CHARS, f"desc={desc_len} total={total}")
+                # Preview itself is never trimmed; only the status display gives way.
+                self.assertEqual(resp["embeds"][0].description, "D" * desc_len)
+                self.assertLessEqual(len(resp["view"].to_components()), 5)
+
+        asyncio.run(_run())
+
     def test_embed_cog_loads_with_explicit_subcommands_and_no_map_to(self):
         async def _run():
             bot = Aiko()

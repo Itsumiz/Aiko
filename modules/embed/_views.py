@@ -15,6 +15,7 @@ from modules.embed._store import (
     MAX_IMPORT_BYTES,
     MAX_NAME_LENGTH,
     MAX_TITLE,
+    MAX_TOTAL_EMBED_CHARS,
     MAX_URL_LENGTH,
     STARTER_TEMPLATES,
     VARIABLE_DOCS,
@@ -1920,6 +1921,44 @@ class CV2EmbedStudioView(_StudioController, discord.ui.DesignerView):
         self.add_item(discord.ui.Container(*deck_items, color=ui.ACCENT))
 
 
+def _embed_char_total(embed: discord.Embed) -> int:
+    """Chars Discord counts toward the 6,000 combined-embed limit for one embed."""
+    total = len(embed.title or "") + len(embed.description or "")
+    total += len(embed.author.name or "") if embed.author else 0
+    total += len(embed.footer.text or "") if embed.footer else 0
+    for f in embed.fields:
+        total += len(f.name or "") + len(f.value or "")
+    return total
+
+
+def _fit_classic_studio_embeds(
+    preview_embed: discord.Embed | None,
+    status_embed: discord.Embed,
+) -> list[discord.Embed]:
+    """Keep preview + status within Discord's 6,000-char combined embed limit.
+
+    A near-max draft is valid on its own, but adding the studio status embed
+    pushed the message over the limit and Discord 400'd the whole studio.
+    Trim only the status display (footer first, then description, then drop
+    it); the user's draft/preview is never altered.
+    """
+    if preview_embed is None:
+        return [status_embed]
+    budget = MAX_TOTAL_EMBED_CHARS - _embed_char_total(preview_embed)
+    if _embed_char_total(status_embed) <= budget:
+        return [preview_embed, status_embed]
+    # Drop the variables footer first — cheapest chars, least loss.
+    status_embed.set_footer(text=None)
+    if _embed_char_total(status_embed) <= budget:
+        return [preview_embed, status_embed]
+    if budget < 40:
+        # No room for a meaningful status embed; preview alone must open.
+        return [preview_embed]
+    desc, _, _ = _trim_to_budget(status_embed.description or "", budget)
+    status_embed.description = desc
+    return [preview_embed, status_embed]
+
+
 def build_studio_response(
     bot,
     session: StudioSession,
@@ -1946,8 +1985,7 @@ def build_studio_response(
         guild=guild,
         channel=channel,
     )
-    status_embed = build_classic_status_embed(session)
-    embeds = [e for e in (preview_embed, status_embed) if e is not None]
+    embeds = _fit_classic_studio_embeds(preview_embed, build_classic_status_embed(session))
     view = ClassicEmbedStudioView(
         bot,
         session,

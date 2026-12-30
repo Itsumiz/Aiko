@@ -5,10 +5,12 @@ from dataclasses import dataclass, field
 
 @dataclass(slots=True)
 class CardDraft:
-    title: str = "Announcement"
-    body: str = "Write your message using **Edit Content** below."
+    title: str = "Welcome"
+    subtitle: str = "Write an intro paragraph or leave blank for a single-card layout."
+    section_heading: str = "Details"
+    body: str = "> **1. First Point**\n> - Clean, structured Components V2 layout.\n\n> **2. Second Point**\n> - Customize everything live below."
     footer: str = ""
-    color: int = 0x5865F2
+    color: int | None = None  # None = Clean Dark (no accent stripe)
     thumbnail_url: str = ""
     image_urls: list[str] = field(default_factory=list)
     links: list[tuple[str, str]] = field(default_factory=list)  # (label, url)
@@ -39,6 +41,8 @@ class AnnounceStore:
             raise ValueError("Template name cannot be empty.")
         data = {
             "title": draft.title,
+            "subtitle": draft.subtitle,
+            "section_heading": draft.section_heading,
             "body": draft.body,
             "footer": draft.footer,
             "color": draft.color,
@@ -66,11 +70,15 @@ class AnnounceStore:
         if not row:
             return None
         d = json.loads(row[0])
+        raw_col = d.get("color", None)
+        col = None if raw_col is None else int(raw_col)
         return CardDraft(
-            title=d.get("title", "Announcement"),
+            title=d.get("title", "Welcome"),
+            subtitle=d.get("subtitle", ""),
+            section_heading=d.get("section_heading", ""),
             body=d.get("body", ""),
             footer=d.get("footer", ""),
-            color=int(d.get("color", 0x5865F2)),
+            color=col,
             thumbnail_url=d.get("thumbnail_url", ""),
             image_urls=list(d.get("image_urls", [])),
             links=[(a, b) for a, b in d.get("links", [])],

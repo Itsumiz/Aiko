@@ -156,6 +156,17 @@ class ScheduleStore:
         self.conn.commit()
         return self.get(sched_id)
 
+    def set_channel(self, guild_id: int, sched_id: int, channel_id: int) -> ScheduleRecord | None:
+        rec = self.get(sched_id)
+        if not rec or rec.guild_id != guild_id:
+            return None
+        self.conn.execute(
+            "UPDATE scheduled_posts SET channel_id = ? WHERE sched_id = ?",
+            (channel_id, sched_id),
+        )
+        self.conn.commit()
+        return self.get(sched_id)
+
     def delete(self, guild_id: int, sched_id: int) -> bool:
         cur = self.conn.execute(
             "DELETE FROM scheduled_posts WHERE guild_id = ? AND sched_id = ?",

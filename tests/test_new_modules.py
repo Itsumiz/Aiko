@@ -10,8 +10,9 @@ from core import ui
 from core.bot import Aiko
 from modules.afk._store import AfkStore
 from modules.announce._store import AnnounceStore, CardDraft
-from modules.announce._views import AnnounceStudioView, build_card_container
+from modules.announce._views import AnnounceStudioView, build_card_container, build_card_containers
 from modules.applications._store import ApplicationStore
+from modules.applications._views import AppStudioView, _clean_answer_lines, _clean_question
 from modules.audit._store import AuditStore
 from modules.boosts._store import BoostStore
 from modules.events._store import EventStore
@@ -190,6 +191,37 @@ class NewModuleStoreTests(unittest.TestCase):
         erased = cfg.erase_user_data(77, ["personal"])
         self.assertGreaterEqual(erased, 1)
 
+    def test_applications_markdown_sanitization_and_studio(self):
+        # Special characters & accidental markdown/newlines must never break review layout
+        q = _clean_question("1. **Why** do you\nwant *access*?")
+        self.assertNotIn("\n", q)
+        self.assertNotIn("**", q)
+        self.assertFalse(q.startswith("1."))
+
+        ans = _clean_answer_lines("จ-พฤ 16.00-20.00\n\n# heading *bold* :)\n> quote")
+        self.assertEqual(len(ans.splitlines()), 3)
+        self.assertNotIn("\n\n", ans)
+        self.assertIn(r"\*bold\*", ans)
+
+        async def _run():
+            bot = Aiko()
+            try:
+                bot.loader.load_all()
+                store = ApplicationStore(bot.db.conn)
+                bot._app_store = store
+                f = store.upsert_form(1, "Beta Tester", "Test early builds", ["Why?", "Hours?"])
+                store.update_panel_config(1, panel_channel_id=100, panel_message_id=200)
+                store.update_form_targets(f.form_id, review_channel_id=300, accept_role_id=400, ping_role_id=500)
+                for tab in ("forms", "routing", "panel"):
+                    view = AppStudioView(bot, owner_id=1, guild_id=1, channel_id=100, active_form_id=f.form_id, tab=tab)
+                    self.assertTrue(view.to_components())
+            finally:
+                for cog in list(bot.cogs.values()):
+                    cog.cog_unload()
+                bot.db.close()
+
+        asyncio.run(_run())
+
     def test_announce_studio_view_serializes_within_cv2_limit(self):
         async def _run():
             bot = Aiko()
@@ -197,7 +229,8 @@ class NewModuleStoreTests(unittest.TestCase):
                 bot.loader.load_all()
                 view = AnnounceStudioView(bot, owner_id=1, guild_id=1, target_channel_id=1)
                 payload = view.to_components()
-                self.assertEqual(len(payload), 2)
+                self.assertEqual(len(payload), 3)  # 2 clean-dark preview containers + 1 control deck
+                self.assertEqual(len(build_card_containers(CardDraft())), 2)
             finally:
                 for cog in list(bot.cogs.values()):
                     cog.cog_unload()

@@ -51,13 +51,18 @@ _STYLE_MAP: dict[str, discord.ButtonStyle] = {
 }
 
 _COLOR_PRESETS = [
+    ("Clean Dark (No Stripe)", "000000"),
     ("Blurple", "5865F2"),
     ("Mint Green", "57F287"),
     ("Soft Pink", "F47FFF"),
     ("Sky Cyan", "38BDF8"),
     ("Amber Gold", "FEE75C"),
-    ("Coral Red", "ED4245"),
 ]
+
+
+def _container_color(color: int | None) -> int | None:
+    """Return None (Clean Dark, no left accent stripe) when color is 0 or None."""
+    return None if not color else int(color)
 
 STARTER_PACKS: dict[str, dict] = {
     "colors": {
@@ -710,8 +715,31 @@ async def refresh_flipped_scheduled_panels(
     return refreshed
 
 
+def _build_hero_container(panel: RolePanel) -> discord.ui.Container:
+    """Container 1 (Niko-style Hero Card): big # Title, clean description, optional Thumbnail & Banner."""
+    title_md = f"# {panel.title}"
+    desc_md = panel.description.strip()
+    parts = [title_md]
+    if desc_md:
+        parts.append(desc_md)
+    if panel.footer.strip():
+        parts.append(f"-# {panel.footer.strip()}")
+    head_text = discord.ui.TextDisplay("\n".join(parts))
+
+    items: list[discord.ui.ViewItem] = []
+    if is_http_url(panel.thumbnail_url):
+        items.append(discord.ui.Section(head_text, accessory=discord.ui.Thumbnail(panel.thumbnail_url)))
+    else:
+        items.append(head_text)
+
+    if is_http_url(panel.banner_url):
+        items.append(discord.ui.MediaGallery(discord.MediaGalleryItem(panel.banner_url)))
+
+    return discord.ui.Container(*items, color=_container_color(panel.color))
+
+
 def _header_items(panel: RolePanel) -> list[discord.ui.ViewItem]:
-    title_md = f"### {emoji.get('roles')} {panel.title}"
+    title_md = f"# {panel.title}"
     desc_md = panel.description.strip()
     head_text = discord.ui.TextDisplay(f"{title_md}\n{desc_md}" if desc_md else title_md)
 
@@ -1235,26 +1263,36 @@ class SectionRolePanelView(ui.PersistentView):
             "remove_only": "Remove",
         }.get(panel.mode, "Select")
 
-        items: list[discord.ui.ViewItem] = _header_items(panel)
-        items.append(discord.ui.Separator())
+        # Container 1: Niko-style Hero Card
+        self.add_item(_build_hero_container(panel))
+
+        # Container 2: Blockquote Role Section Rows
+        items: list[discord.ui.ViewItem] = [
+            discord.ui.TextDisplay(f"## Roles\n-# {_panel_meta_footer(panel, now=now_ts)}"),
+            discord.ui.Separator(divider=True, spacing=discord.SeparatorSpacingSize.large),
+        ]
 
         if not chunk:
-            items.append(discord.ui.TextDisplay("*No roles configured yet.*"))
+            items.append(discord.ui.TextDisplay("> *No roles configured yet.*"))
         else:
             for slot, entry in enumerate(chunk):
                 role = guild.get_role(entry.role_id) if guild else None
                 name = entry.label.strip() or (role.name if role else f"Role {entry.role_id}")
                 em = parse_safe_emoji(entry.emoji)
                 em_prefix = f"{em} " if em else ""
-                cnt = f" · `{len(role.members)}` members" if (panel.show_counts and role is not None) else ""
+                cnt = f" · `{len(role.members)}`" if (panel.show_counts and role is not None) else ""
                 dur_tag = (
                     f" · {emoji.get('clock')} `{timeutil.format_duration(entry.duration_seconds)}`"
                     if entry.duration_seconds > 0
                     else ""
                 )
-                desc_line = f"\n-# {entry.description}" if entry.description else ""
                 role_mention = role.mention if role else f"**{name}**"
-                title_line = f"{em_prefix}**{name}** ({role_mention}){cnt}{dur_tag}" if entry.label.strip() and role else f"{em_prefix}{role_mention}{cnt}{dur_tag}"
+                title_line = (
+                    f"> {em_prefix}**{name}** ({role_mention}){cnt}{dur_tag}"
+                    if entry.label.strip() and role and entry.label.strip().lower() != role.name.lower()
+                    else f"> {em_prefix}**{name}**{cnt}{dur_tag}"
+                )
+                desc_line = f"\n> - {entry.description}" if entry.description else ""
 
                 btn = discord.ui.Button(
                     label=action_word,
@@ -1295,8 +1333,7 @@ class SectionRolePanelView(ui.PersistentView):
             n_btn.callback = self._on_next
             items.append(discord.ui.ActionRow(p_btn, ind, n_btn))
 
-        items.append(discord.ui.TextDisplay(f"-# {_panel_meta_footer(panel, now=now_ts)}"))
-        self.add_item(discord.ui.Container(*items, color=panel.color))
+        self.add_item(discord.ui.Container(*items, color=_container_color(panel.color)))
 
     def _resolve_panel(self, interaction: discord.Interaction) -> RolePanel | None:
         store = get_rolemenu_store(self.bot)
@@ -1399,12 +1436,18 @@ class ButtonRolePanelView(ui.PersistentView):
             self.add_item(discord.ui.Container(*closed_items, color=closed_color))
             return
 
-        items: list[discord.ui.ViewItem] = _header_items(panel)
-        items.append(discord.ui.Separator())
+        # Container 1: Niko-style Hero Card
+        self.add_item(_build_hero_container(panel))
+
+        # Container 2: Button Grid (up to 25 buttons across 5 ActionRows)
+        items: list[discord.ui.ViewItem] = [
+            discord.ui.TextDisplay(f"## Choose Roles\n-# {_panel_meta_footer(panel, now=now_ts)}"),
+            discord.ui.Separator(divider=True, spacing=discord.SeparatorSpacingSize.large),
+        ]
 
         entries = panel.entries[:25]
         if not entries:
-            items.append(discord.ui.TextDisplay("*No roles configured yet.*"))
+            items.append(discord.ui.TextDisplay("> *No roles configured yet.*"))
         else:
             for start in range(0, len(entries), 5):
                 chunk = entries[start : start + 5]
@@ -1421,8 +1464,7 @@ class ButtonRolePanelView(ui.PersistentView):
                     btns.append(b)
                 items.append(discord.ui.ActionRow(*btns))
 
-        items.append(discord.ui.TextDisplay(f"-# {_panel_meta_footer(panel, now=now_ts)}"))
-        self.add_item(discord.ui.Container(*items, color=panel.color))
+        self.add_item(discord.ui.Container(*items, color=_container_color(panel.color)))
 
     def _resolve_panel(self, interaction: discord.Interaction) -> RolePanel | None:
         store = get_rolemenu_store(self.bot)
@@ -1532,11 +1574,30 @@ class DropdownRolePanelView(ui.PersistentView):
         )
         sel.callback = self._on_pick
 
-        items: list[discord.ui.ViewItem] = _header_items(panel)
-        items.append(discord.ui.Separator())
+        # Container 1: Niko-style Hero Card
+        self.add_item(_build_hero_container(panel))
+
+        # Container 2: Role Directory + Dropdown Menu
+        preview_lines: list[str] = []
+        for entry in panel.entries[:12]:
+            role = guild.get_role(entry.role_id) if guild else None
+            if guild and (not role or role.managed or role.is_default()):
+                continue
+            em = parse_safe_emoji(entry.emoji)
+            em_p = f"{em} " if em else ""
+            lbl = _entry_label(entry, guild, show_count=panel.show_counts)
+            note = f" — {entry.description}" if entry.description else ""
+            preview_lines.append(f"> - {em_p}**{lbl}**{note}")
+
+        items: list[discord.ui.ViewItem] = [
+            discord.ui.TextDisplay(f"## Select Roles\n-# {_panel_meta_footer(panel, now=now_ts)}"),
+            discord.ui.Separator(divider=True, spacing=discord.SeparatorSpacingSize.large),
+        ]
+        if preview_lines:
+            extra = f"\n> - *+{len(panel.entries) - len(preview_lines)} more in menu*" if len(panel.entries) > len(preview_lines) else ""
+            items.append(discord.ui.TextDisplay("\n".join(preview_lines) + extra))
         items.append(discord.ui.ActionRow(sel))
-        items.append(discord.ui.TextDisplay(f"-# {_panel_meta_footer(panel, now=now_ts)}"))
-        self.add_item(discord.ui.Container(*items, color=panel.color))
+        self.add_item(discord.ui.Container(*items, color=_container_color(panel.color)))
 
     def _resolve_panel(self, interaction: discord.Interaction) -> RolePanel | None:
         store = get_rolemenu_store(self.bot)
@@ -2042,11 +2103,11 @@ def _build_preview_container(
         return discord.ui.Container(*closed_items, color=closed_color)
 
     items: list[discord.ui.ViewItem] = _header_items(panel)
-    items.append(discord.ui.Separator())
+    items.append(discord.ui.Separator(divider=True, spacing=discord.SeparatorSpacingSize.large))
 
     entries = panel.entries[:25]
     if not entries:
-        items.append(discord.ui.TextDisplay("*Pick roles below or load a **Starter Pack** to preview live.*"))
+        items.append(discord.ui.TextDisplay("> *Pick roles below or load a **Starter Pack** to preview live.*"))
     elif panel.layout == "sections":
         action_word = {"toggle": "Toggle", "switch": "Switch", "add_only": "Claim", "remove_only": "Remove"}.get(panel.mode, "Select")
         for entry in entries[:3]:
@@ -2060,10 +2121,10 @@ def _build_preview_container(
                 if entry.duration_seconds > 0
                 else ""
             )
-            desc = f"\n-# {entry.description}" if entry.description else ""
+            desc = f"\n> - {entry.description}" if entry.description else ""
             items.append(
                 discord.ui.Section(
-                    discord.ui.TextDisplay(f"{em_p}**{name}**{cnt}{dur_tag}{desc}"),
+                    discord.ui.TextDisplay(f"> {em_p}**{name}**{cnt}{dur_tag}{desc}"),
                     accessory=discord.ui.Button(
                         label=action_word,
                         emoji=em,
@@ -2118,7 +2179,7 @@ def _build_preview_container(
         )
 
     items.append(discord.ui.TextDisplay(f"-# LIVE PREVIEW · {_panel_meta_footer(panel, now=now)}"))
-    return discord.ui.Container(*items, color=panel.color)
+    return discord.ui.Container(*items, color=_container_color(panel.color))
 
 
 class RoleStudioView(discord.ui.DesignerView):
@@ -2144,7 +2205,7 @@ class RoleStudioView(discord.ui.DesignerView):
         self.owner_id = owner_id
         self.guild_id = guild_id
         self.channel_id = channel_id
-        self.panel = panel or RolePanel(panel_id=0, guild_id=guild_id, channel_id=channel_id)
+        self.panel = panel or RolePanel(panel_id=0, guild_id=guild_id, channel_id=channel_id, color=0)
         self.tab = tab  # build | style | gates | packs | manage
         self.status = status
         self._build()
@@ -2233,6 +2294,12 @@ class RoleStudioView(discord.ui.DesignerView):
 
         # Tab-specific interactive controls (kept strictly <= 38 total CV2 nodes)
         if self.tab == "build":
+            ch_sel = discord.ui.ChannelSelect(
+                placeholder="Destination channel (where panel posts)...",
+                channel_types=[discord.ChannelType.text, discord.ChannelType.news],
+            )
+            ch_sel.callback = self._on_channel
+
             role_sel = discord.ui.RoleSelect(
                 placeholder="Pick up to 25 roles for this panel...",
                 min_values=1,
@@ -2276,6 +2343,7 @@ class RoleStudioView(discord.ui.DesignerView):
 
             deck.extend(
                 [
+                    discord.ui.ActionRow(ch_sel),
                     discord.ui.ActionRow(role_sel),
                     discord.ui.ActionRow(layout_sel),
                     discord.ui.ActionRow(text_btn, media_btn, reset_btn),
@@ -2458,7 +2526,7 @@ class RoleStudioView(discord.ui.DesignerView):
                 else:
                     deck.append(discord.ui.ActionRow(imp_btn))
 
-        self.add_item(discord.ui.Container(*deck, color=ui.ACCENT))
+        self.add_item(discord.ui.Container(*deck, color=None))
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.owner_id:
@@ -2556,9 +2624,12 @@ class RoleStudioView(discord.ui.DesignerView):
     async def _on_channel(self, interaction: discord.Interaction) -> None:
         vals = interaction.data.get("values", []) if interaction.data else []
         if vals:
-            self.panel.channel_id = int(vals[0])
-            self.channel_id = int(vals[0])
-            await self.refresh(interaction, status=f"Target channel set to <#{self.channel_id}>.")
+            cid = int(vals[0])
+            if self.panel.channel_id and self.panel.channel_id != cid:
+                self.panel.message_id = None
+            self.panel.channel_id = cid
+            self.channel_id = cid
+            await self.refresh(interaction, status=f"Destination channel set to <#{self.channel_id}>.")
 
     async def _on_req_role(self, interaction: discord.Interaction) -> None:
         vals = interaction.data.get("values", []) if interaction.data else []

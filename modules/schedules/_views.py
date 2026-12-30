@@ -17,14 +17,13 @@ _CADENCE_OPTIONS = [
 
 
 def build_scheduled_post_view(rec: ScheduleRecord) -> discord.ui.DesignerView:
-    cadence = f"Repeats every {format_duration(rec.interval_sec)}" if rec.interval_sec else "Scheduled post"
+    cadence = f"Repeats every {format_duration(rec.interval_sec)}" if rec.interval_sec else "Scheduled announcement"
     return discord.ui.DesignerView(
         discord.ui.Container(
-            discord.ui.TextDisplay(f"### {emoji.get('bell')} {rec.title}"),
-            discord.ui.Separator(),
+            discord.ui.TextDisplay(f"# {rec.title}\n-# {cadence}"),
+            discord.ui.Separator(divider=True, spacing=discord.SeparatorSpacingSize.large),
             discord.ui.TextDisplay(rec.content[:2200]),
-            discord.ui.TextDisplay(f"-# {cadence}"),
-            color=rec.color,
+            color=None,
         )
     )
 
@@ -192,6 +191,14 @@ class ScheduleDashboardView(ui.PersistentView):
             )
             del_btn.callback = self._on_delete
 
+            ch_sel = discord.ui.ChannelSelect(
+                placeholder="Change destination channel for this schedule...",
+                channel_types=[discord.ChannelType.text, discord.ChannelType.news],
+                custom_id="aiko:sched:channel",
+            )
+            ch_sel.callback = self._on_channel
+
+            body_items.append(discord.ui.ActionRow(ch_sel))
             body_items.append(discord.ui.ActionRow(tog_btn, run_btn, del_btn))
         else:
             body_items.append(discord.ui.Separator())
@@ -222,6 +229,15 @@ class ScheduleDashboardView(ui.PersistentView):
         vals = interaction.data.get("values") or []
         if vals and vals[0].isdigit():
             await self.renew(interaction, guild_id=interaction.guild_id, sched_id=int(vals[0]))
+
+    async def _on_channel(self, interaction: discord.Interaction) -> None:
+        if not await self.require_perm(interaction, "manage_guild"):
+            return
+        rec = self._active(interaction.guild_id)
+        vals = interaction.data.get("values") or []
+        if rec and vals:
+            get_schedule_store(self.bot).set_channel(interaction.guild_id, rec.sched_id, int(vals[0]))
+            await self.renew(interaction, guild_id=interaction.guild_id, sched_id=rec.sched_id)
 
     async def _on_toggle(self, interaction: discord.Interaction) -> None:
         if not await self.require_perm(interaction, "manage_guild"):
